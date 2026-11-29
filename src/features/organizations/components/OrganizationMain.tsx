@@ -187,7 +187,7 @@ export const OrganizationMain: React.FC<OrganizationMainProps> = ({
             size="lg"
             onClick={handleAddNew}
             leftIcon={<Plus className="w-4 h-4" />}
-            title="Create New Organization"
+            title="New Organization"
           >
             New Organization
           </Button>
@@ -281,7 +281,7 @@ export const OrganizationMain: React.FC<OrganizationMainProps> = ({
         isOpen={!!targetOrgToDelete}
         isDestructive
         isLoading={isDeleting}
-        title="Delete Organization"
+        title="Delete Organization?"
         description={
           <div className="space-y-2">
             <p>
@@ -302,7 +302,7 @@ export const OrganizationMain: React.FC<OrganizationMainProps> = ({
           </div>
         }
         confirmLabel="Delete Organization"
-        cancelLabel="Keep Organization"
+        cancelLabel="Cancel"
         onConfirm={handleConfirmDelete}
         onClose={() => {
           if (!isDeleting) setTargetOrgToDelete(null);

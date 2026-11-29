@@ -2,13 +2,16 @@
 // JK-PAYROLL: DEPARTMENT TOOLBAR COMPONENT
 // Panel 1: Search Box + SearchButton + View Switcher (Tree / Table) + Filter Button
 // Panel 2: Collapsible Filter Directory (Organization, Hierarchy Depth, Status) + Active Chips
-// Design System: Balanced Glossy Graphite
+// Design System: Balanced Glossy Graphite (aligned with OrganizationToolbar & RoleMain)
 // File: src/features/departments/components/DepartmentToolbar.tsx
 // ==============================================================================
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { Search, X, Filter, GitBranch, List } from 'lucide-react';
-import { DepartmentFilterState } from '../types.js';
+import {
+  DepartmentFilterState,
+  DepartmentOrganizationOption,
+} from '../types.js';
 import { CustomSelect } from '../../../client/components/ui/CustomSelect.js';
 import {
   SearchableSelect,
@@ -17,26 +20,9 @@ import {
 import { SearchButton } from '../../../client/components/ui/SearchButton.js';
 import { Button, Badge, Input } from '../../../client/components/ui/index.js';
 
-const ORGANIZATION_FILTER_OPTIONS: SearchableOption[] = [
-  { value: 'All', label: 'All Organizations' },
-  {
-    value: '00000000-0000-0000-0000-000000000000',
-    label: 'SuperAdmin Platform',
-    sublabel: 'ROOT',
-    avatarText: 'SA',
-    avatarColor: 'bg-[#0F172A]',
-  },
-  {
-    value: '00000000-0000-0000-0000-000000000001',
-    label: 'Apex Health Systems',
-    sublabel: 'APEX-HLTH',
-    avatarText: 'AH',
-    avatarColor: 'bg-purple-600',
-  },
-];
-
 export interface DepartmentToolbarProps {
   filters: DepartmentFilterState;
+  organizations?: DepartmentOrganizationOption[];
   isSuperAdmin?: boolean;
   viewMode?: 'tree' | 'table';
   onSearchChange: (search: string) => void;
@@ -51,7 +37,8 @@ export interface DepartmentToolbarProps {
 
 export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
   filters,
-  isSuperAdmin = true,
+  organizations = [],
+  isSuperAdmin = false,
   viewMode = 'tree',
   onSearchChange,
   onOrganizationChange,
@@ -83,7 +70,20 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
     setDraftStatus(filters.status || 'All');
   }, [filters]);
 
-  const activeOrgId = filters.organizationId || 'All';
+  const organizationOptions: SearchableOption[] = useMemo(() => {
+    return [
+      { value: 'All', label: 'All Organizations' },
+      ...organizations.map((org) => ({
+        value: org.id,
+        label: org.name,
+        sublabel: org.code,
+        avatarText: String(org.name || '?').slice(0, 2).toUpperCase(),
+        avatarColor: 'bg-[#0F172A]',
+      })),
+    ];
+  }, [organizations]);
+
+  const activeOrgId = isSuperAdmin ? filters.organizationId || 'All' : 'All';
   const activeDepth =
     filters.depth !== undefined ? String(filters.depth) : 'All';
   const activeStatus = filters.status || 'All';
@@ -103,16 +103,17 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
   const handleApply = () => {
     const parsedDepth: number | 'All' =
       draftDepth === 'All' ? 'All' : Number(draftDepth);
+    const nextOrgId = isSuperAdmin ? draftOrgId : 'All';
     if (onApplyFilters) {
       onApplyFilters({
         ...filters,
         search: searchInput.trim(),
-        organizationId: draftOrgId,
+        organizationId: nextOrgId,
         depth: parsedDepth,
         status: draftStatus,
       });
     } else {
-      onOrganizationChange(draftOrgId);
+      if (isSuperAdmin) onOrganizationChange(nextOrgId);
       onDepthChange(parsedDepth);
       onStatusChange(draftStatus);
     }
@@ -154,19 +155,23 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
       label: `Search: "${filters.search.trim()}"`,
     });
   }
-  if (activeOrgId !== 'All') {
-    const orgLabel =
-      ORGANIZATION_FILTER_OPTIONS.find((o) => o.value === activeOrgId)?.label ||
-      activeOrgId;
+  if (isSuperAdmin && activeOrgId !== 'All') {
+    const orgMatch = organizations.find((o) => o.id === activeOrgId);
     activeChips.push({
       key: 'org',
-      label: `Organization: ${orgLabel}`,
+      label: `Organization: ${orgMatch ? orgMatch.name : 'Selected Organization'}`,
     });
   }
   if (activeDepth !== 'All') {
+    const depthLabel =
+      activeDepth === '0'
+        ? 'Depth 0 (Head)'
+        : activeDepth === '1'
+          ? 'Depth 1 (Sub)'
+          : `Depth ${activeDepth}+`;
     activeChips.push({
       key: 'depth',
-      label: `Depth: Level ${activeDepth}`,
+      label: `Hierarchy: ${depthLabel}`,
     });
   }
   if (activeStatus !== 'All') {
@@ -221,7 +226,8 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
                   handleExecuteSearch();
                 }
               }}
-              placeholder="Search by department name, code, path (e.g. opg/opg-itd), or lead..."
+              aria-label="Search departments"
+              placeholder="Search by department name, code, path, or lead..."
               leftIcon={<Search className="w-4 h-4" />}
               rightElement={
                 searchInput ? (
@@ -230,6 +236,7 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
                     onClick={handleClearSearch}
                     className="p-1 text-[#6B7280] hover:text-[#111827] dark:text-[#64748B] dark:hover:text-[#F8FAFC] transition-colors cursor-pointer"
                     title="Clear search query"
+                    aria-label="Clear search query"
                   >
                     <X className="w-3.5 h-3.5" />
                   </button>
@@ -244,9 +251,14 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
         {/* Right: View Mode Toggle (Tree / Table) + Filter Button */}
         <div className="flex items-center gap-2.5 self-end sm:self-auto flex-shrink-0">
           {onViewModeChange && (
-            <div className="h-10 p-1 flex items-center bg-[#F8FAFC] dark:bg-[#181D2A] rounded-lg border border-[#E5E7EB] dark:border-white/10">
+            <div
+              role="group"
+              aria-label="Department view mode"
+              className="h-10 p-1 flex items-center bg-[#F8FAFC] dark:bg-[#181D2A] rounded-lg border border-[#E5E7EB] dark:border-white/10"
+            >
               <button
                 type="button"
+                aria-pressed={viewMode === 'tree'}
                 onClick={() => onViewModeChange('tree')}
                 className={`h-8 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${
                   viewMode === 'tree'
@@ -260,6 +272,7 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
               </button>
               <button
                 type="button"
+                aria-pressed={viewMode === 'table'}
                 onClick={() => onViewModeChange('table')}
                 className={`h-8 px-2.5 rounded-md flex items-center gap-1.5 text-xs font-semibold transition-all cursor-pointer ${
                   viewMode === 'table'
@@ -278,6 +291,7 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
             type="button"
             variant={isFilterPanelOpen || hasActiveDropdownFilters ? 'primary' : 'outline'}
             size="lg"
+            aria-expanded={isFilterPanelOpen}
             onClick={() => setIsFilterPanelOpen((prev) => !prev)}
             leftIcon={<Filter className="w-4 h-4" />}
             title="Filter Departments"
@@ -300,17 +314,14 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
             <span>Active Filters:</span>
           </span>
           {activeChips.map((chip) => (
-            <Badge
-              key={chip.key}
-              variant="neutral"
-              size="md"
-            >
+            <Badge key={chip.key} variant="neutral" size="md">
               <span>{chip.label}</span>
               <button
                 type="button"
                 onClick={() => handleRemoveChip(chip.key)}
                 className="w-3.5 h-3.5 rounded-full flex items-center justify-center text-[#6B7280] hover:text-[#0F172A] dark:text-[#94A3B8] dark:hover:text-[#F8FAFC] hover:bg-slate-200 dark:hover:bg-white/10 transition-colors cursor-pointer ml-1"
-                title="Remove filter"
+                title={`Remove ${chip.label} filter`}
+                aria-label={`Remove ${chip.label} filter`}
               >
                 ✕
               </button>
@@ -359,8 +370,12 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {/* 1. Organization Filter (searchable, updates draft state only) */}
+          <div
+            className={`grid grid-cols-1 ${
+              isSuperAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'
+            } gap-3`}
+          >
+            {/* 1. Organization Filter (SuperAdmin only, live records, draft state) */}
             {isSuperAdmin && (
               <div>
                 <SearchableSelect
@@ -368,12 +383,12 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
                   value={draftOrgId}
                   onChange={(v) => setDraftOrgId(v)}
                   searchPlaceholder="Search organizations..."
-                  options={ORGANIZATION_FILTER_OPTIONS}
+                  options={organizationOptions}
                 />
               </div>
             )}
 
-            {/* 2. Hierarchy Depth Filter (updates draft state only) */}
+            {/* 2. Hierarchy Depth Filter (draft state only) */}
             <div>
               <CustomSelect
                 label="Hierarchy Depth"
@@ -382,13 +397,13 @@ export const DepartmentToolbar: React.FC<DepartmentToolbarProps> = ({
                 options={[
                   { value: 'All', label: 'All Hierarchy Depths' },
                   { value: '0', label: 'Depth 0 (Head Departments)' },
-                  { value: '1', label: 'Depth 1 (Sub-departments)' },
+                  { value: '1', label: 'Depth 1 (Sub-Departments)' },
                   { value: '2', label: 'Depth 2+ (Units & Sections)' },
                 ]}
               />
             </div>
 
-            {/* 3. Status Filter (updates draft state only) */}
+            {/* 3. Status Filter (draft state only) */}
             <div>
               <CustomSelect
                 label="Status"

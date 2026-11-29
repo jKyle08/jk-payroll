@@ -342,11 +342,11 @@ export const AuditLogMain: React.FC = () => {
     fetchAuditLogs();
   }, [fetchAuditLogs]);
 
-  // Organization lookup map
+  // Organization lookup map (Stage A2: PLATFORM represents NULL organization_id)
   const orgMap = useMemo(() => {
     const map: Record<string, string> = {
+      PLATFORM: 'Platform (Global)',
       'org-apex-health': 'Apex Health Systems',
-      '00000000-0000-0000-0000-000000000000': 'SuperAdmin Platform',
       '00000000-0000-0000-0000-000000000001': 'Apex Health Systems',
     };
     organizations.forEach((o) => {
@@ -354,6 +354,16 @@ export const AuditLogMain: React.FC = () => {
     });
     return map;
   }, [organizations]);
+
+  const getOrganizationDisplayName = useCallback(
+    (organizationId: string | null | undefined): string => {
+      if (organizationId === null || organizationId === undefined || organizationId === '') {
+        return 'Platform (Global)';
+      }
+      return orgMap[organizationId] || organizationId;
+    },
+    [orgMap]
+  );
 
   // Organization options for SearchableSelect
   const orgOptions: SearchableOption[] = useMemo(() => {
@@ -364,6 +374,13 @@ export const AuditLogMain: React.FC = () => {
         sublabel: 'Cross-tenant governance stream',
       },
     ];
+    if (isSuperAdmin) {
+      base.push({
+        value: 'PLATFORM',
+        label: 'Platform (Global / System)',
+        sublabel: 'PLATFORM',
+      });
+    }
     organizations.forEach((org) => {
       base.push({
         value: org.id,
@@ -372,26 +389,21 @@ export const AuditLogMain: React.FC = () => {
       });
     });
     if (organizations.length === 0) {
-      base.push(
-        {
-          value: '00000000-0000-0000-0000-000000000000',
-          label: 'SuperAdmin Platform',
-          sublabel: 'ROOT',
-        },
-        {
-          value: '00000000-0000-0000-0000-000000000001',
-          label: 'Apex Health Systems',
-          sublabel: 'APEX-HLTH',
-        }
-      );
+      base.push({
+        value: '00000000-0000-0000-0000-000000000001',
+        label: 'Apex Health Systems',
+        sublabel: 'APEX-HLTH',
+      });
     }
     return base;
-  }, [organizations]);
+  }, [organizations, isSuperAdmin]);
 
   // Client-side instant filtering over loaded logs
   const filteredLogs = useMemo(() => {
     return logs.filter((entry) => {
-      if (selectedOrgId !== 'All' && entry.organization_id !== selectedOrgId) {
+      if (selectedOrgId === 'PLATFORM') {
+        if (entry.organization_id !== null) return false;
+      } else if (selectedOrgId !== 'All' && entry.organization_id !== selectedOrgId) {
         return false;
       }
       if (selectedModule !== 'All' && entry.module_id !== selectedModule) {
@@ -562,7 +574,7 @@ export const AuditLogMain: React.FC = () => {
     ];
     const rows = filteredLogs.map((l) => [
       l.created_at,
-      orgMap[l.organization_id] || 'Apex Health Systems',
+      getOrganizationDisplayName(l.organization_id),
       l.actor_name || 'System',
       l.actor_email || '',
       l.actor_role_name || '',
@@ -573,11 +585,14 @@ export const AuditLogMain: React.FC = () => {
       getEntityDisplayName(l),
       l.ip_address || '',
     ]);
+    const escapeCsvCell = (cell: unknown): string => {
+      const raw = String(cell ?? '');
+      const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
+      return `"${safe.replace(/"/g, '""')}"`;
+    };
     const csvContent = [
       headers.join(','),
-      ...rows.map((r) =>
-        r.map((cell) => `"${String(cell).replace(/"/g, '""')}"`).join(',')
-      ),
+      ...rows.map((r) => r.map(escapeCsvCell).join(',')),
     ].join('\n');
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
@@ -1017,7 +1032,7 @@ export const AuditLogMain: React.FC = () => {
                             </span>
                             <span>•</span>
                             <span className="text-[#475569] dark:text-[#CBD5E1] font-sans font-medium truncate max-w-[140px]">
-                              {orgMap[log.organization_id] || 'Apex Health Systems'}
+                              {getOrganizationDisplayName(log.organization_id)}
                             </span>
                           </div>
                         </div>
@@ -1081,7 +1096,7 @@ export const AuditLogMain: React.FC = () => {
         log={selectedLog}
         organizationName={
           selectedLog
-            ? orgMap[selectedLog.organization_id] || 'Apex Health Systems'
+            ? getOrganizationDisplayName(selectedLog.organization_id)
             : undefined
         }
         onClose={() => setSelectedLog(null)}

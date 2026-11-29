@@ -87,7 +87,8 @@ export class PermissionService {
         set.has(`${modulePrefix}.Add`) ||
         set.has(`${modulePrefix}.Edit`) ||
         set.has(`${modulePrefix}.Delete`) ||
-        set.has(`${modulePrefix}.Approval.Create`)
+        set.has(`${modulePrefix}.Approval.Create`) ||
+        set.has(`${modulePrefix}.Approve`)
       );
     }
 

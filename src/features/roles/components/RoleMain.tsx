@@ -17,6 +17,8 @@ import { ConfirmDialog } from '../../../client/components/ui/ConfirmDialog.js';
 import { RoleItem } from '../types.js';
 import { useRoleDirectory } from '../hooks/useRoleDirectory.js';
 import { useRoleMutations } from '../hooks/useRoleMutations.js';
+import { useAuth } from '../../auth/hooks/use-auth.js';
+import { authFetch } from '../../../client/lib/auth-session.js';
 
 export interface RoleMainProps {
   organizations?: { id: string; name: string; code: string }[];
@@ -30,6 +32,9 @@ const DEFAULT_ROLE_FILTER_ORGS = [
 ];
 
 export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate, onOpen }) => {
+  const { user, token } = useAuth();
+  const isSuperAdmin = Boolean(user?.isSuperAdmin);
+
   const {
     items,
     meta,
@@ -54,7 +59,39 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
     navigate = undefined;
   }
 
-  const orgOptionsList = organizations.length > 0 ? organizations : DEFAULT_ROLE_FILTER_ORGS;
+  const [liveOrgs, setLiveOrgs] = useState<{ id: string; name: string; code: string }[]>(
+    organizations.length > 0 ? organizations : DEFAULT_ROLE_FILTER_ORGS
+  );
+
+  useEffect(() => {
+    if (organizations.length > 0) {
+      setLiveOrgs(organizations);
+      return;
+    }
+    if (!isSuperAdmin) return;
+    let isMounted = true;
+    authFetch('/api/organizations')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => {
+        if (!isMounted || !json) return;
+        const list = Array.isArray(json) ? json : Array.isArray(json.data) ? json.data : [];
+        if (list.length > 0) {
+          setLiveOrgs(
+            list.map((o: any) => ({
+              id: o.id,
+              name: o.name,
+              code: o.code || o.slug || 'ORG',
+            }))
+          );
+        }
+      })
+      .catch(() => { });
+    return () => {
+      isMounted = false;
+    };
+  }, [organizations, isSuperAdmin, token]);
+
+  const orgOptionsList = liveOrgs;
 
   const handleCreateRole = () => {
     if (onCreate) onCreate();
@@ -90,7 +127,7 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
   const pagination = usePagination(items, serverPageSize, meta.total);
 
   const hasActiveDropdownFilters =
-    filters.organizationId !== 'All' || filters.roleType !== 'All';
+    (isSuperAdmin && filters.organizationId !== 'All') || filters.roleType !== 'All';
 
   const handleExecuteSearch = () => {
     setFilters({ ...filters, search: searchInput.trim() });
@@ -107,7 +144,7 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
     setFilters({
       ...filters,
       search: searchInput.trim(),
-      organizationId: draftOrgId,
+      organizationId: isSuperAdmin ? draftOrgId : 'All',
       roleType: draftRoleType as any,
     });
     pagination.resetPage();
@@ -166,7 +203,7 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
             onClick={handleCreateRole}
             leftIcon={<Plus className="w-4 h-4" />}
           >
-            Add Role
+            New Role
           </Button>
           <Button
             type="button"
@@ -245,11 +282,10 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
             <button
               type="button"
               onClick={() => setIsFilterPanelOpen((prev) => !prev)}
-              className={`h-10 px-3.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all flex-shrink-0 cursor-pointer ${
-                isFilterPanelOpen || hasActiveDropdownFilters
+              className={`h-10 px-3.5 rounded-lg border text-xs font-semibold flex items-center justify-center gap-1.5 transition-all flex-shrink-0 cursor-pointer ${isFilterPanelOpen || hasActiveDropdownFilters
                   ? 'border-[#0F172A] bg-[#0F172A]/5 text-[#0F172A] dark:border-white/20 dark:bg-white/10 dark:text-[#F8FAFC]'
                   : 'border-[#E5E7EB] dark:border-white/10 bg-white dark:bg-[#181D2A] hover:bg-[#F8FAFC] dark:hover:bg-[#202637] text-[#475569] dark:text-[#94A3B8]'
-              }`}
+                }`}
               title="Filter Roles"
             >
               <Filter className="w-4 h-4 text-[#6B7280] dark:text-[#64748B]" />
@@ -280,14 +316,14 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
                 </button>
               </span>
             )}
-            {filters.organizationId !== 'All' && (
+            {isSuperAdmin && filters.organizationId !== 'All' && (
               <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#F1F5F9] dark:bg-[#181D2A] text-[#0F172A] dark:text-[#CBD5E1] border border-[#E5E7EB] dark:border-white/10">
                 <span>
                   Organization:{' '}
                   {filters.organizationId === 'GLOBAL'
                     ? 'Global (System)'
                     : orgOptionsList.find((o) => o.id === filters.organizationId)?.name ||
-                      'Selected Organization'}
+                    'Selected Organization'}
                 </span>
                 <button
                   type="button"
@@ -355,26 +391,28 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <SearchableSelect
-                  label="Organization"
-                  value={draftOrgId}
-                  onChange={(v) => setDraftOrgId(v)}
-                  searchPlaceholder="Search organizations..."
-                  options={[
-                    { value: 'All', label: 'All Organizations' },
-                    { value: 'GLOBAL', label: 'Global (System)', avatarText: 'GL', avatarColor: 'bg-[#0F172A]' },
-                    ...orgOptionsList.map((o: any) => ({
-                      value: o.id,
-                      label: o.name,
-                      sublabel: o.code,
-                      avatarText: String(o.name || '?').slice(0, 2).toUpperCase(),
-                      avatarColor: 'bg-purple-600',
-                    })),
-                  ]}
-                />
-              </div>
+            <div className={`grid grid-cols-1 ${isSuperAdmin ? 'sm:grid-cols-2' : ''} gap-3`}>
+              {isSuperAdmin && (
+                <div>
+                  <SearchableSelect
+                    label="Organization"
+                    value={draftOrgId}
+                    onChange={(v) => setDraftOrgId(v)}
+                    searchPlaceholder="Search organizations..."
+                    options={[
+                      { value: 'All', label: 'All Organizations' },
+                      { value: 'GLOBAL', label: 'Global (System)', avatarText: 'GL', avatarColor: 'bg-[#0F172A]' },
+                      ...orgOptionsList.map((o: any) => ({
+                        value: o.id,
+                        label: o.name,
+                        sublabel: o.code,
+                        avatarText: String(o.name || '?').slice(0, 2).toUpperCase(),
+                        avatarColor: 'bg-purple-600',
+                      })),
+                    ]}
+                  />
+                </div>
+              )}
 
               <div>
                 <CustomSelect
@@ -436,38 +474,38 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
                     <td className="py-3 px-3 text-center font-mono text-[11px] text-[#9CA3AF] dark:text-[#64748B] font-medium">
                       {(serverPage - 1) * serverPageSize + idx + 1}
                     </td>
-                  <td className="py-3 px-4">
-                    <div className="flex items-center gap-2">
-                      <span className="font-semibold text-slate-900 dark:text-[#F8FAFC]">{r.name}</span>
-                      {r.isDefault && (
-                        <Badge variant="neutral" size="sm">DEFAULT</Badge>
-                      )}
-                      {!r.isMutable && <Lock className="w-3 h-3 text-[#9CA3AF] dark:text-[#64748B]" />}
-                    </div>
-                    <div className="text-[11px] text-[#6B7280] dark:text-[#94A3B8] font-mono">{r.code}</div>
-                  </td>
-                  <td className="py-3 px-4 text-slate-700 dark:text-[#CBD5E1]">{r.organizationName}</td>
-                  <td className="py-3 px-4">
-                    <Badge variant="neutral" size="sm">
-                      {r.roleType}
-                    </Badge>
-                  </td>
-                  <td className="py-3 px-4 text-right tabular-nums font-mono text-slate-900 dark:text-[#F8FAFC]">{r.assignedUsers}</td>
-                  <td className="py-3 px-4 text-right">
-                    <TableActionMenu
-                      actions={[
-                        {
-                          label: r.isEditable ? 'Edit Role' : 'View Role Details',
-                          icon: r.isEditable ? <Pencil className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />,
-                          onClick: () => handleOpenRole(r),
-                        },
-                        {
-                          label: 'Assign Users to Role',
-                          icon: <UserPlus className="w-3.5 h-3.5 text-indigo-600" />,
-                          onClick: () => handleAssignUserRole(r.id),
-                        },
-                        ...(r.isEditable
-                          ? [
+                    <td className="py-3 px-4">
+                      <div className="flex items-center gap-2">
+                        <span className="font-semibold text-slate-900 dark:text-[#F8FAFC]">{r.name}</span>
+                        {r.isDefault && (
+                          <Badge variant="neutral" size="sm">DEFAULT</Badge>
+                        )}
+                        {!r.isMutable && <Lock className="w-3 h-3 text-[#9CA3AF] dark:text-[#64748B]" />}
+                      </div>
+                      <div className="text-[11px] text-[#6B7280] dark:text-[#94A3B8] font-mono">{r.code}</div>
+                    </td>
+                    <td className="py-3 px-4 text-slate-700 dark:text-[#CBD5E1]">{r.organizationName}</td>
+                    <td className="py-3 px-4">
+                      <Badge variant="neutral" size="sm">
+                        {r.roleType}
+                      </Badge>
+                    </td>
+                    <td className="py-3 px-4 text-right tabular-nums font-mono text-slate-900 dark:text-[#F8FAFC]">{r.assignedUsers}</td>
+                    <td className="py-3 px-4 text-right">
+                      <TableActionMenu
+                        actions={[
+                          {
+                            label: r.isEditable ? 'Edit Role' : 'View Details',
+                            icon: r.isEditable ? <Pencil className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />,
+                            onClick: () => handleOpenRole(r),
+                          },
+                          {
+                            label: 'Assign Users to Role',
+                            icon: <UserPlus className="w-3.5 h-3.5 text-indigo-600" />,
+                            onClick: () => handleAssignUserRole(r.id),
+                          },
+                          ...(r.isEditable
+                            ? [
                               {
                                 label: 'Delete Role',
                                 icon: <Trash2 className="w-3.5 h-3.5" />,
@@ -476,13 +514,13 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
                                 onClick: () => setPendingDelete(r),
                               },
                             ]
-                          : []),
-                      ]}
-                      title="Role Actions"
-                    />
-                  </td>
-                </tr>
-              ))}
+                            : []),
+                        ]}
+                        title="Role Actions"
+                      />
+                    </td>
+                  </tr>
+                ))}
             </tbody>
           </table>
         </div>
@@ -508,7 +546,7 @@ export const RoleMain: React.FC<RoleMainProps> = ({ organizations = [], onCreate
         isOpen={pendingDelete !== null}
         onClose={() => setPendingDelete(null)}
         onConfirm={confirmDelete}
-        title="Delete role?"
+        title="Delete Role?"
         description={
           pendingDelete
             ? `"${pendingDelete.name}" will be permanently removed. Roles that are still assigned to users cannot be deleted.`

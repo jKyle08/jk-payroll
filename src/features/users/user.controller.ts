@@ -152,18 +152,16 @@ export class UserController {
       );
 
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: tenantId,
-          actor: trustedActor,
-          module: 'USERS',
-          entityType: 'user_permissions',
-          entityId: userId,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { userId, permissions },
-        })
-        .catch(() => {});
+      await auditLogsService.recordAuditLog({
+        organizationId: tenantId,
+        actor: trustedActor,
+        module: 'USERS',
+        entityType: 'user_permissions',
+        entityId: userId,
+        action: 'UPDATE',
+        oldValues: null,
+        newValues: { userId, permissions },
+      });
 
       res.status(200).json({
         message: 'User permissions assigned successfully',
@@ -171,8 +169,11 @@ export class UserController {
         permissions,
       });
     } catch (error: any) {
-      // 400 Bad Request on Tier 2/3 violation
-      res.status(400).json({ error: error.message });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : error.message,
+        code: error?.code,
+      });
     }
   }
 

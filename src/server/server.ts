@@ -4,21 +4,13 @@
 // ==============================================================================
 
 import { createApp } from './app.js';
-import { ENV, validateEnv } from './config/env.js';
-
-// Enforce fail-fast startup validation
-try {
-  validateEnv();
-} catch (error: any) {
-  console.error('Fatal Startup Error: Configuration validation failed:', error.message);
-  process.exit(1);
-}
+import { ENV, formatStartupDiagnostics } from './config/env.js';
 
 const app = createApp();
 
 const server = app.listen(ENV.PORT, () => {
   console.log(`JK Payroll RBAC Server listening on http://localhost:${ENV.PORT}`);
-  console.log(`Environment: ${ENV.NODE_ENV}`);
+  console.log(formatStartupDiagnostics(ENV));
 });
 
 // Graceful shutdown handling for container and process orchestrators

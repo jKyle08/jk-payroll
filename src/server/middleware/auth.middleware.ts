@@ -12,6 +12,7 @@ import { AuthUserContext } from '../../shared/types/index.js';
 import {
   requireTenantAdmin as rbacRequireTenantAdmin,
   requireSuperAdmin as rbacRequireSuperAdmin,
+  requireOrganizationOwner as rbacRequireOrganizationOwner,
   isSuperAdmin,
 } from './rbac.guard.js';
 import {
@@ -71,6 +72,14 @@ export const requireTenantAdmin = (req?: Request, res?: Response, next?: NextFun
 
 export const requireSuperAdmin = (req?: Request, res?: Response, next?: NextFunction) => {
   const guard = rbacRequireSuperAdmin();
+  if (req && res && next) {
+    return guard(req, res, next);
+  }
+  return guard;
+};
+
+export const requireOrganizationOwner = (req?: Request, res?: Response, next?: NextFunction) => {
+  const guard = rbacRequireOrganizationOwner();
   if (req && res && next) {
     return guard(req, res, next);
   }
@@ -282,6 +291,7 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       tenantId: validatedTenant.id,
       departmentId: membership?.departmentId || profile.departmentId,
       fullName: profile.fullName,
+      isOrganizationOwner: Boolean(membership?.isOwner),
       isOrganizationAdmin: isOrgAdmin,
       isTenantAdmin: isOrgAdmin,
       isSuperAdmin: Boolean(profile.isSuperAdmin),

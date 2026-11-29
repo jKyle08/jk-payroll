@@ -23,6 +23,15 @@ export interface Department {
 export interface DepartmentNode extends Department {
   children: DepartmentNode[];
   path?: string[];
+  /** Optional enriched display metadata when built from DepartmentItem records */
+  organizationName?: string;
+  organizationCode?: string;
+  parentDepartmentName?: string;
+  parentDepartmentCode?: string;
+  headUserName?: string;
+  headUserEmail?: string;
+  depthLabel?: string;
+  childrenCount?: number;
 }
 
 export interface DepartmentItem {
@@ -46,6 +55,20 @@ export interface DepartmentItem {
   childrenCount: number;
   createdAt: string;
   updatedAt: string;
+}
+
+export interface DepartmentOrganizationOption {
+  id: string;
+  name: string;
+  code: string;
+}
+
+export interface DepartmentLeadOption {
+  id: string;
+  fullName: string;
+  email: string;
+  departmentId?: string | null;
+  isActive?: boolean;
 }
 
 export interface CreateDepartmentInput {
@@ -80,7 +103,11 @@ export interface AllocateDeptModulesInput {
   moduleIds: string[];
 }
 
-export const DEFAULT_DEPARTMENT_ORGANIZATIONS = [
+/**
+ * @deprecated Retained only for backward compatibility with existing module export checks.
+ * UI components must load live organizations via GET /api/organizations.
+ */
+export const DEFAULT_DEPARTMENT_ORGANIZATIONS: DepartmentOrganizationOption[] = [
   { id: '00000000-0000-0000-0000-000000000000', name: 'SuperAdmin Platform', code: 'ROOT' },
   { id: '00000000-0000-0000-0000-000000000001', name: 'Apex Health Systems', code: 'APEX-HLTH' },
 ];

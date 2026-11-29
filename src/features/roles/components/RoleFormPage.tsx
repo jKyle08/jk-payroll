@@ -74,7 +74,9 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
   const canManageSystemRoles =
     propCanManageSystem !== undefined
       ? propCanManageSystem
-      : Boolean(user?.isSuperAdmin ?? true);
+      : Boolean(user?.isSuperAdmin);
+
+  const userTenantId = ((user?.organizationId || user?.tenantId) || defaultOrganizationId) as string;
 
   let navigate: ((path: string) => void) | undefined;
   try {
@@ -109,8 +111,8 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
           const list = Array.isArray(json)
             ? json
             : Array.isArray(json.data)
-            ? json.data
-            : [];
+              ? json.data
+              : [];
           if (isMounted && list.length > 0) {
             setOrgList(
               list.map((o: any) => ({
@@ -131,17 +133,15 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
     };
   }, [propOrganizations, token]);
 
-  const defaultOrgId =
-    defaultOrganizationId ||
-    orgList[1]?.id ||
-    orgList[0]?.id ||
-    '00000000-0000-0000-0000-000000000001';
+  const defaultOrgId = canManageSystemRoles
+    ? (defaultOrganizationId || orgList[1]?.id || orgList[0]?.id || '00000000-0000-0000-0000-000000000001')
+    : userTenantId;
 
   const [isLoadingItem, setIsLoadingItem] = useState(false);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
-  const [roleType, setRoleType] = useState<'SYSTEM' | 'CUSTOM'>('CUSTOM');
+  const [roleType, setRoleType] = useState<'SYSTEM' | 'CUSTOM'>(canManageSystemRoles ? 'CUSTOM' : 'CUSTOM');
   const [organizationId, setOrganizationId] = useState<string>(defaultOrgId);
   const [code, setCode] = useState('');
   const [name, setName] = useState('');
@@ -223,8 +223,10 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
         result = await editRole(id, { name, description, isDefault });
       } else {
         result = await addRole({
-          organizationId: roleType === 'SYSTEM' ? null : organizationId,
-          roleType,
+          organizationId: canManageSystemRoles
+            ? (roleType === 'SYSTEM' ? null : organizationId)
+            : userTenantId,
+          roleType: canManageSystemRoles ? roleType : 'CUSTOM',
           code: code.trim().toUpperCase(),
           name: name.trim(),
           description: description.trim() || undefined,
@@ -285,8 +287,8 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
               {isReadOnly
                 ? 'View Role'
                 : isEditMode
-                ? 'Edit Role'
-                : 'Create Role'}
+                  ? 'Edit Role'
+                  : 'New Role'}
             </span>
           </div>
 
@@ -294,10 +296,10 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
             <Shield className="w-6 h-6 text-[#0F172A] dark:text-white" />
             <span>
               {isReadOnly
-                ? 'View Role Definition'
+                ? 'View Role'
                 : isEditMode
-                ? 'Edit Role Definition'
-                : 'Create Role Definition'}
+                  ? 'Edit Role'
+                  : 'New Role'}
             </span>
           </h1>
           <p className="text-xs text-[#6B7280] dark:text-[#94A3B8] mt-0.5">
@@ -407,115 +409,113 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
             </div>
           </div>
 
-          {/* Row 2: Role Type & Organization Scope */}
-          <div className="space-y-4 pt-2 border-t border-slate-100 dark:border-white/10">
-            <div>
-              <label className="block text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] mb-2">
-                Role Type (Multi-Tenancy Model){' '}
-                <span className="text-rose-500">*</span>
-              </label>
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {/* SYSTEM Role Card */}
-                <label
-                  className={`relative flex items-start gap-3 p-3.5 rounded-xl border transition-colors ${
-                    roleType === 'SYSTEM'
-                      ? 'border-[#0F172A] bg-slate-50 dark:bg-[#202637] dark:border-white/30 ring-1 ring-slate-900 dark:ring-white/20'
-                      : 'border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-[#141924] hover:border-slate-400 dark:hover:border-white/20'
-                  } ${
-                    !canManageSystemRoles || isEditMode || isReadOnly
-                      ? 'opacity-60 cursor-not-allowed'
-                      : 'cursor-pointer'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="rf-role-type"
-                    value="SYSTEM"
-                    checked={roleType === 'SYSTEM'}
-                    disabled={!canManageSystemRoles || isEditMode || isReadOnly}
-                    onChange={() => setRoleType('SYSTEM')}
-                    className="mt-0.5 text-[#0F172A] focus:ring-[#0F172A]"
-                  />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        SYSTEM Role (Global)
-                      </span>
-                      <Badge variant="neutral" size="sm">
-                        Platform-Wide
-                      </Badge>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
-                      Global standard role available across all organizations.
-                      Managed and editable only by Super Admin.
-                    </p>
-                  </div>
-                </label>
-
-                {/* CUSTOM Role Card */}
-                <label
-                  className={`relative flex items-start gap-3 p-3.5 rounded-xl border transition-colors ${
-                    roleType === 'CUSTOM'
-                      ? 'border-[#0F172A] bg-slate-50 dark:bg-[#202637] dark:border-white/30 ring-1 ring-slate-900 dark:ring-white/20'
-                      : 'border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-[#141924] hover:border-slate-400 dark:hover:border-white/20'
-                  } ${
-                    isEditMode || isReadOnly
-                      ? 'opacity-60 cursor-not-allowed'
-                      : 'cursor-pointer'
-                  }`}
-                >
-                  <input
-                    type="radio"
-                    name="rf-role-type"
-                    value="CUSTOM"
-                    checked={roleType === 'CUSTOM'}
-                    disabled={isEditMode || isReadOnly}
-                    onChange={() => setRoleType('CUSTOM')}
-                    className="mt-0.5 text-[#0F172A] focus:ring-[#0F172A]"
-                  />
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                        CUSTOM Role (Tenant-Scoped)
-                      </span>
-                      <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border border-transparent dark:border-purple-500/30">
-                        Private
-                      </span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
-                      Custom role created and managed exclusively for a specific
-                      organization.
-                    </p>
-                  </div>
-                </label>
-              </div>
-            </div>
-
-            {/* Organization Selector (Visible for CUSTOM, hidden for SYSTEM) */}
-            {roleType === 'CUSTOM' && (
+          {/* Row 2: Role Type & Organization Scope (SuperAdmin only) */}
+          {canManageSystemRoles && (
+            <div className="space-y-4 pt-2 border-t border-slate-100 dark:border-white/10">
               <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="block text-xs font-semibold text-slate-700 dark:text-[#CBD5E1]">
-                    Organization Scope <span className="text-rose-500">*</span>
+                <label className="block text-xs font-semibold text-slate-700 dark:text-[#CBD5E1] mb-2">
+                  Role Type (Multi-Tenancy Model){' '}
+                  <span className="text-rose-500">*</span>
+                </label>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  {/* SYSTEM Role Card */}
+                  <label
+                    className={`relative flex items-start gap-3 p-3.5 rounded-xl border transition-colors ${roleType === 'SYSTEM'
+                        ? 'border-[#0F172A] bg-slate-50 dark:bg-[#202637] dark:border-white/30 ring-1 ring-slate-900 dark:ring-white/20'
+                        : 'border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-[#141924] hover:border-slate-400 dark:hover:border-white/20'
+                      } ${isEditMode || isReadOnly
+                        ? 'opacity-60 cursor-not-allowed'
+                        : 'cursor-pointer'
+                      }`}
+                  >
+                    <input
+                      type="radio"
+                      name="rf-role-type"
+                      value="SYSTEM"
+                      checked={roleType === 'SYSTEM'}
+                      disabled={isEditMode || isReadOnly}
+                      onChange={() => setRoleType('SYSTEM')}
+                      className="mt-0.5 text-[#0F172A] focus:ring-[#0F172A]"
+                    />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                          SYSTEM Role (Global)
+                        </span>
+                        <Badge variant="neutral" size="sm">
+                          Platform-Wide
+                        </Badge>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                        Global standard role available across all organizations.
+                        Managed and editable only by Super Admin.
+                      </p>
+                    </div>
                   </label>
-                  <span className="text-[10px] text-slate-500 dark:text-[#64748B] font-mono">
-                    Defaults: SuperAdmin &amp; Admin
-                  </span>
+
+                  {/* CUSTOM Role Card */}
+                  <label
+                    className={`relative flex items-start gap-3 p-3.5 rounded-xl border transition-colors ${roleType === 'CUSTOM'
+                        ? 'border-[#0F172A] bg-slate-50 dark:bg-[#202637] dark:border-white/30 ring-1 ring-slate-900 dark:ring-white/20'
+                        : 'border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-[#141924] hover:border-slate-400 dark:hover:border-white/20'
+                      } ${isEditMode || isReadOnly
+                        ? 'opacity-60 cursor-not-allowed'
+                        : 'cursor-pointer'
+                      }`}
+                  >
+                    <input
+                      type="radio"
+                      name="rf-role-type"
+                      value="CUSTOM"
+                      checked={roleType === 'CUSTOM'}
+                      disabled={isEditMode || isReadOnly}
+                      onChange={() => setRoleType('CUSTOM')}
+                      className="mt-0.5 text-[#0F172A] focus:ring-[#0F172A]"
+                    />
+                    <div>
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                          CUSTOM Role (Tenant-Scoped)
+                        </span>
+                        <span className="px-1.5 py-0.5 rounded text-[10px] font-mono font-bold bg-purple-100 dark:bg-purple-900/30 text-purple-700 dark:text-purple-300 border border-transparent dark:border-purple-500/30">
+                          Private
+                        </span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 dark:text-[#94A3B8] mt-0.5">
+                        Custom role created and managed exclusively for a specific
+                        organization.
+                      </p>
+                    </div>
+                  </label>
                 </div>
-                <SearchableSelect
-                  value={organizationId}
-                  onChange={(val) => setOrganizationId(val)}
-                  disabled={isEditMode || isReadOnly}
-                  searchPlaceholder="Search organizations by name or code..."
-                  options={orgSelectOptions}
-                />
-                <p className="text-[11px] text-[#6B7280] dark:text-[#64748B] mt-1">
-                  Select the owning organization boundary. The role code will be
-                  unique within this organization.
-                </p>
               </div>
-            )}
-          </div>
+
+              {/* Organization Selector for SuperAdmin CUSTOM roles */}
+              {roleType === 'CUSTOM' && (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-xs font-semibold text-slate-700 dark:text-[#CBD5E1]">
+                      Organization Scope <span className="text-rose-500">*</span>
+                    </label>
+                    <span className="text-[10px] text-slate-500 dark:text-[#64748B] font-mono">
+                      Defaults: SuperAdmin &amp; Admin
+                    </span>
+                  </div>
+                  <SearchableSelect
+                    value={organizationId}
+                    onChange={(val) => setOrganizationId(val)}
+                    disabled={isEditMode || isReadOnly}
+                    searchPlaceholder="Search organizations by name or code..."
+                    options={orgSelectOptions}
+                  />
+                  <p className="text-[11px] text-[#6B7280] dark:text-[#64748B] mt-1">
+                    Select the owning organization boundary. The role code will be
+                    unique within this organization.
+                  </p>
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Row 3: Description */}
           <div className="pt-2 border-t border-slate-100 dark:border-white/10">
@@ -622,7 +622,7 @@ export const RoleFormPage: React.FC<RoleFormPageProps> = ({
                 isLoading={isSubmitting}
                 leftIcon={<Check className="w-4 h-4" />}
               >
-                {isEditMode ? 'Update' : 'Save'}
+                {isEditMode ? 'Save Changes' : 'Create Role'}
               </Button>
             </>
           )}

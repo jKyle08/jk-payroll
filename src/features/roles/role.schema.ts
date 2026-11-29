@@ -79,3 +79,12 @@ export const userRoleQuerySchema = z.object({
 
 export type UserRoleQueryInput = z.infer<typeof userRoleQuerySchema>;
 
+export const promoteOrgAdminSchema = z
+  .object({
+    targetUserId: z.string().uuid('A valid target user ID is required'),
+    roleId: z.string().uuid('A valid ORG_ADMIN role ID is required').optional(),
+  })
+  .strict();
+
+export type PromoteOrgAdminSchemaInput = z.infer<typeof promoteOrgAdminSchema>;
+

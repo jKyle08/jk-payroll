@@ -127,7 +127,13 @@ export class AuthService {
    * Resolves complete user session from database by Supabase User ID
    */
   public async resolveUserSession(userId: string, accessToken?: string): Promise<UserSessionData> {
-    const adminClient = getSupabaseClient();
+    let adminClient: ReturnType<typeof getSupabaseClient> | null = null;
+    const getAdminClient = () => {
+      if (!adminClient) {
+        adminClient = getSupabaseClient();
+      }
+      return adminClient;
+    };
 
     // 1. Fetch Profile (Check in-memory db repository first, then remote Supabase)
     const localProfile = ENV.NODE_ENV === 'production' ? undefined : db.getProfileById(userId);
@@ -145,7 +151,7 @@ export class AuthService {
       : null;
 
     if (!profile) {
-      const { data: remoteProfile } = await adminClient
+      const { data: remoteProfile } = await getAdminClient()
         .from('profiles')
         .select('id, full_name, email, organization_id, department_id, is_active, is_organization_admin, is_super_admin')
         .eq('id', userId)
@@ -157,10 +163,10 @@ export class AuthService {
 
     // If not found by ID, attempt lookup by auth email
     if (!profile) {
-      const { data: authUser } = await adminClient.auth.admin.getUserById(userId);
+      const { data: authUser } = await getAdminClient().auth.admin.getUserById(userId);
       if (authUser?.user?.email) {
         const email = authUser.user.email.toLowerCase();
-        const { data: profileByEmail } = await adminClient
+        const { data: profileByEmail } = await getAdminClient()
           .from('profiles')
           .select('id, full_name, email, organization_id, department_id, is_active, is_organization_admin, is_super_admin')
           .eq('email', email)
@@ -197,7 +203,7 @@ export class AuthService {
         tenantName = tenantRecord.name;
         tenantCode = tenantRecord.code;
       } else {
-        const { data: tenant } = await adminClient
+        const { data: tenant } = await getAdminClient()
           .from('organizations')
           .select('id, name, code')
           .eq('id', profile.organization_id)
@@ -216,7 +222,7 @@ export class AuthService {
       if (localDept) {
         departmentName = localDept.name;
       } else {
-        const { data: dept } = await adminClient
+        const { data: dept } = await getAdminClient()
           .from('departments')
           .select('id, name, code')
           .eq('id', profile.department_id)
@@ -232,7 +238,7 @@ export class AuthService {
     if (localProfile) {
       permissions = db.getUserEffectivePermissions(profile.organization_id, userId);
     } else if (profile.is_super_admin) {
-      const { data: allActions } = await adminClient
+      const { data: allActions } = await getAdminClient()
         .from('module_actions')
         .select('full_key');
 
@@ -289,7 +295,7 @@ export class AuthService {
       }
     } else {
       try {
-        const { data: rpcPerms, error: rpcError } = await adminClient.rpc('get_user_effective_permissions', {
+        const { data: rpcPerms, error: rpcError } = await getAdminClient().rpc('get_user_effective_permissions', {
           p_organization_id: profile.organization_id,
           p_user_id: userId,
         });
@@ -308,11 +314,35 @@ export class AuthService {
       }
     }
 
+    // Resolve authoritative organization owner flag from organization_members
+    let isOrganizationOwner = false;
+    if (!profile.is_super_admin && profile.organization_id) {
+      const localMember = ENV.NODE_ENV === 'production'
+        ? undefined
+        : db.getOrganizationMember(profile.organization_id, profile.id);
+      if (localMember) {
+        isOrganizationOwner = Boolean(localMember.isActive && localMember.isOwner);
+      } else {
+        try {
+          const { data: remoteMember } = await getAdminClient()
+            .from('organization_members')
+            .select('is_owner, is_active')
+            .eq('organization_id', profile.organization_id)
+            .eq('user_id', profile.id)
+            .eq('is_active', true)
+            .maybeSingle();
+          isOrganizationOwner = Boolean(remoteMember?.is_owner && remoteMember?.is_active);
+        } catch {
+          isOrganizationOwner = false;
+        }
+      }
+    }
+
     const token = accessToken || generateTestToken({
       userId: profile.id,
       tenantId: profile.organization_id,
       departmentId: profile.department_id,
-      isTenantAdmin: Boolean(profile.is_organization_admin),
+      isTenantAdmin: Boolean(isOrganizationOwner || profile.is_organization_admin),
       isSuperAdmin: Boolean(profile.is_super_admin),
     });
 
@@ -325,7 +355,8 @@ export class AuthService {
       tenantCode,
       departmentId: profile.department_id,
       departmentName,
-      isTenantAdmin: Boolean(profile.is_organization_admin),
+      isOrganizationOwner,
+      isTenantAdmin: Boolean(isOrganizationOwner || profile.is_organization_admin),
       isSuperAdmin: Boolean(profile.is_super_admin),
       token,
       effectivePermissions: permissions,
@@ -407,6 +438,8 @@ export class AuthService {
       tenantId: string;
       tenantName: string;
       tenantCode: string;
+      isOrganizationOwner: boolean;
+      isTenantAdmin: boolean;
       effectivePermissions: string[];
     };
   }> {
@@ -469,11 +502,14 @@ export class AuthService {
     const permissions = db.getUserEffectivePermissions(targetOrgId, userId);
 
     // 6. Issue updated session token scoped to the target organization
+    const isOrganizationOwner = Boolean(!profile.isSuperAdmin && membership?.isActive !== false && membership?.isOwner);
+    const isTenantAdmin = Boolean(isOrganizationOwner || (profile.tenantId === targetOrgId && profile.isTenantAdmin));
+
     const token = generateTestToken({
       userId,
       tenantId: targetOrgId,
       departmentId: membership?.departmentId || null,
-      isTenantAdmin: Boolean(membership?.isOwner || (profile.tenantId === targetOrgId && profile.isTenantAdmin)),
+      isTenantAdmin,
       isSuperAdmin: Boolean(profile.isSuperAdmin),
     });
 
@@ -494,6 +530,8 @@ export class AuthService {
         tenantId: org.id,
         tenantName: org.name,
         tenantCode: org.code,
+        isOrganizationOwner,
+        isTenantAdmin,
         effectivePermissions: permissions,
       },
     };

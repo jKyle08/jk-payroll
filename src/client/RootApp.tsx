@@ -25,6 +25,18 @@ import {
   UserRoleFormPage,
 } from '../features/roles/index.js';
 import { AuditLogMain } from '../features/audit-logs/index.js';
+import { SuperAdminDashboard, AdminDashboard } from '../features/dashboard/index.js';
+import {
+  SystemAvailabilityProvider,
+  SystemAvailabilityGuard,
+  useSystemAvailability,
+  NoModulesAvailablePage,
+  UnderDevelopmentPage,
+  SystemStateSkeleton,
+  SystemStateErrorView,
+} from '../features/system-state/index.js';
+import { evaluatePermission } from '../features/access-control/hooks/use-permission.js';
+import { PERMISSIONS } from '../shared/constants/permissions.js';
 import { ToastContainer, Button } from './components/ui/index.js';
 import { ThemeProvider } from './core/theme/ThemeContext.js';
 
@@ -55,6 +67,7 @@ const DepartmentEditPage: React.FC = () => {
  */
 const ProtectedDashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const { isAuthenticated, user } = useAuth();
+  const { availability, isLoading, error, refetch } = useSystemAvailability();
   const location = useLocation();
 
   if (!isAuthenticated) {
@@ -66,6 +79,57 @@ const ProtectedDashboardLayout: React.FC<{ children: React.ReactNode }> = ({ chi
       reason: 'unauthenticated_route_access',
     });
     return <Navigate to="/login" replace />;
+  }
+
+  // Never flash NO_MODULES or protected content while availability is being verified
+  if (isLoading && !availability) {
+    return <SystemStateSkeleton fullScreen />;
+  }
+
+  // Never confuse an API failure with NO_MODULES
+  if (error && !availability) {
+    return <SystemStateErrorView fullScreen message={error.message} onRetry={refetch} />;
+  }
+
+  // Global platform maintenance: do not expose protected application chrome or content
+  if (availability?.globalMaintenance.active) {
+    return (
+      <MaintenancePage
+        fullScreen
+        scope="platform"
+        announcement={availability.globalMaintenance.announcement}
+        expectedRestoration={availability.globalMaintenance.expectedRestoration}
+        supportContact={availability.globalMaintenance.supportContact ?? availability.supportContact}
+        onRetry={refetch}
+      />
+    );
+  }
+
+  // Organization-level maintenance (non-SuperAdmin)
+  if (!user?.isSuperAdmin && availability?.organizationMaintenance.active) {
+    return (
+      <MaintenancePage
+        fullScreen
+        scope="organization"
+        affectedService={availability.organization?.name}
+        announcement={availability.organizationMaintenance.announcement}
+        expectedRestoration={availability.organizationMaintenance.expectedRestoration}
+        supportContact={availability.organizationMaintenance.supportContact ?? availability.supportContact}
+        onRetry={refetch}
+      />
+    );
+  }
+
+  // Organization has zero allocated modules (non-SuperAdmin)
+  if (!user?.isSuperAdmin && availability?.organization && !availability.organization.hasAllocatedModules) {
+    return (
+      <NoModulesAvailablePage
+        fullScreen
+        organizationName={availability.organization.name}
+        supportContact={availability.supportContact}
+        onRetry={refetch}
+      />
+    );
   }
 
   return (
@@ -111,11 +175,23 @@ const ProtectedOnboardingRoute: React.FC<{ children: React.ReactNode }> = ({ chi
   return <>{children}</>;
 };
 
-export const RootApp: React.FC = () => {
-  const { isAuthenticated } = useAuth();
+/**
+ * Resolves the default landing route for an authenticated user based on actual authorization.
+ */
+const DashboardHomeRedirect: React.FC = () => {
+  const { isAuthenticated, user } = useAuth();
+  if (!isAuthenticated) return <Navigate to="/login" replace />;
+  if (user?.isSuperAdmin === true) return <Navigate to="/super-admin/dashboard" replace />;
+  if (evaluatePermission(user?.effectivePermissions || [], PERMISSIONS.ADMIN_DASHBOARD.VIEW)) {
+    return <Navigate to="/admin/dashboard" replace />;
+  }
+  return <Navigate to="/organizations" replace />;
+};
 
+export const RootApp: React.FC = () => {
   return (
     <ThemeProvider>
+      <SystemAvailabilityProvider>
       <Routes>
       {/* 1. Public Authentication Route */}
       <Route path="/login" element={<LoginPage />} />
@@ -126,14 +202,34 @@ export const RootApp: React.FC = () => {
       <Route path="/register" element={<InvitationRegistrationPage />} />
       <Route path="/onboarding/:token" element={<TokenOnboardPage />} />
 
-      {/* 3. Root Entry: Navigate to /organizations if authenticated, otherwise to /login */}
+      {/* 3. Root Entry: Navigate to authorized dashboard, otherwise /organizations or /login */}
+      <Route path="/" element={<DashboardHomeRedirect />} />
+      <Route path="/dashboard" element={<DashboardHomeRedirect />} />
+
+      {/* 4. Distinct Dashboard Modules */}
       <Route
-        path="/"
-        element={<Navigate to={isAuthenticated ? "/organizations" : "/login"} replace />}
+        path="/super-admin/dashboard"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="SuperAdminDashboard" superAdminOnly>
+              <SuperAdminDashboard />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
       />
       <Route
-        path="/dashboard"
-        element={<Navigate to={isAuthenticated ? "/organizations" : "/login"} replace />}
+        path="/admin/dashboard"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard
+              moduleCode="AdminDashboard"
+              requiredPermission={PERMISSIONS.ADMIN_DASHBOARD.VIEW}
+              excludeSuperAdmin
+            >
+              <AdminDashboard />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
       />
 
       {/* Organizations / Tenants */}
@@ -175,7 +271,9 @@ export const RootApp: React.FC = () => {
         path="/admin/departments"
         element={
           <ProtectedDashboardLayout>
-            <DepartmentMain />
+            <SystemAvailabilityGuard moduleCode="Department" requiredPermission={PERMISSIONS.DEPARTMENT.VIEW}>
+              <DepartmentMain />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -183,7 +281,9 @@ export const RootApp: React.FC = () => {
         path="/admin/departments/new"
         element={
           <ProtectedDashboardLayout>
-            <DepartmentCreatePage />
+            <SystemAvailabilityGuard moduleCode="Department" requiredPermission={PERMISSIONS.DEPARTMENT.ADD}>
+              <DepartmentCreatePage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -191,7 +291,9 @@ export const RootApp: React.FC = () => {
         path="/admin/departments/:id/edit"
         element={
           <ProtectedDashboardLayout>
-            <DepartmentEditPage />
+            <SystemAvailabilityGuard moduleCode="Department" requiredPermission={PERMISSIONS.DEPARTMENT.EDIT}>
+              <DepartmentEditPage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -201,7 +303,9 @@ export const RootApp: React.FC = () => {
         path="/admin/roles"
         element={
           <ProtectedDashboardLayout>
-            <RoleMain />
+            <SystemAvailabilityGuard moduleCode="Role" requiredPermission={PERMISSIONS.ROLE.VIEW}>
+              <RoleMain />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -209,7 +313,9 @@ export const RootApp: React.FC = () => {
         path="/admin/roles/new"
         element={
           <ProtectedDashboardLayout>
-            <RoleFormPage />
+            <SystemAvailabilityGuard moduleCode="Role" requiredPermission={PERMISSIONS.ROLE.ADD}>
+              <RoleFormPage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -217,7 +323,9 @@ export const RootApp: React.FC = () => {
         path="/admin/roles/assign"
         element={
           <ProtectedDashboardLayout>
-            <UserRoleFormPage />
+            <SystemAvailabilityGuard moduleCode="UserRole" requiredPermission={PERMISSIONS.USER_ROLE.ADD}>
+              <UserRoleFormPage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -225,7 +333,9 @@ export const RootApp: React.FC = () => {
         path="/admin/roles/:id/edit"
         element={
           <ProtectedDashboardLayout>
-            <RoleFormPage />
+            <SystemAvailabilityGuard moduleCode="Role" requiredPermission={PERMISSIONS.ROLE.EDIT}>
+              <RoleFormPage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -234,7 +344,9 @@ export const RootApp: React.FC = () => {
         path="/admin/user-roles"
         element={
           <ProtectedDashboardLayout>
-            <UserRoleMain />
+            <SystemAvailabilityGuard moduleCode="UserRole" requiredPermission={PERMISSIONS.USER_ROLE.VIEW}>
+              <UserRoleMain />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -242,7 +354,9 @@ export const RootApp: React.FC = () => {
         path="/admin/user-roles/assign"
         element={
           <ProtectedDashboardLayout>
-            <UserRoleFormPage />
+            <SystemAvailabilityGuard moduleCode="UserRole" requiredPermission={PERMISSIONS.USER_ROLE.ADD}>
+              <UserRoleFormPage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -250,7 +364,9 @@ export const RootApp: React.FC = () => {
         path="/admin/user-roles/new"
         element={
           <ProtectedDashboardLayout>
-            <UserRoleFormPage />
+            <SystemAvailabilityGuard moduleCode="UserRole" requiredPermission={PERMISSIONS.USER_ROLE.ADD}>
+              <UserRoleFormPage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -258,7 +374,9 @@ export const RootApp: React.FC = () => {
         path="/admin/user-roles/:id/edit"
         element={
           <ProtectedDashboardLayout>
-            <UserRoleFormPage />
+            <SystemAvailabilityGuard moduleCode="UserRole" requiredPermission={PERMISSIONS.USER_ROLE.EDIT}>
+              <UserRoleFormPage />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -268,7 +386,9 @@ export const RootApp: React.FC = () => {
         path="/admin/audit-logs"
         element={
           <ProtectedDashboardLayout>
-            <AuditLogMain />
+            <SystemAvailabilityGuard moduleCode="AuditLogs">
+              <AuditLogMain />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -276,7 +396,71 @@ export const RootApp: React.FC = () => {
         path="/admin/audit"
         element={
           <ProtectedDashboardLayout>
-            <AuditLogMain />
+            <SystemAvailabilityGuard moduleCode="AuditLogs">
+              <AuditLogMain />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
+      />
+
+      {/* Intentionally Unreleased Modules (Authorization enforced before Under Development) */}
+      <Route
+        path="/admin/profiles"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="EmployeeProfile" requiredPermission={PERMISSIONS.PROFILE.VIEW}>
+              <UnderDevelopmentPage featureName="Staff Profiles" />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/admin/permissions"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="RolePermission" requiredPermission={PERMISSIONS.ROLE_PERMISSION.VIEW}>
+              <UnderDevelopmentPage featureName="Role Permission Matrix" />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/admin/security/user-overrides"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="UserPermission" requiredPermission={PERMISSIONS.USER_PERMISSION.VIEW}>
+              <UnderDevelopmentPage featureName="User Permission Overrides" />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/payroll/compute"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="PayrollProcessing" requiredPermission={PERMISSIONS.PAYROLL_PROCESSING.VIEW}>
+              <UnderDevelopmentPage featureName="Payroll Processing" />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/leaves/requests"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="RequestForLeave" requiredPermission={PERMISSIONS.REQUEST_FOR_LEAVE.VIEW}>
+              <UnderDevelopmentPage featureName="Leave Requests Queue" />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/leaves/types"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="TypeOfLeave" requiredPermission={PERMISSIONS.TYPE_OF_LEAVE.VIEW}>
+              <UnderDevelopmentPage featureName="Leave Policies" />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -295,6 +479,22 @@ export const RootApp: React.FC = () => {
         element={
           <ProtectedDashboardLayout>
             <MaintenancePage />
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/no-modules"
+        element={
+          <ProtectedDashboardLayout>
+            <NoModulesAvailablePage />
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/under-development"
+        element={
+          <ProtectedDashboardLayout>
+            <UnderDevelopmentPage />
           </ProtectedDashboardLayout>
         }
       />
@@ -323,6 +523,7 @@ export const RootApp: React.FC = () => {
         }
       />
       </Routes>
+      </SystemAvailabilityProvider>
       <ToastContainer />
     </ThemeProvider>
   );

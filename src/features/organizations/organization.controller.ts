@@ -118,21 +118,8 @@ export class OrganizationController {
         res.status(403).json({ success: false, error: 'Active SuperAdmin authorization is required' });
         return;
       }
-      const created = await organizationService.createOrganizationForSuperAdmin(input, req.user.userId);
-
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: created.id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organizations',
-          entityId: created.id,
-          action: 'CREATE',
-          oldValues: null,
-          newValues: { id: created.id, name: created.name, code: created.code, status: created.status },
-        })
-        .catch(() => {});
+      const created = await organizationService.createOrganizationForSuperAdmin(input, req.user.userId, trustedActor);
 
       res.status(201).json({
         success: true,
@@ -141,9 +128,11 @@ export class OrganizationController {
         organization: created,
       });
     } catch (error: any) {
-      res.status(400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to provision organization',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to provision organization'),
+        code: error?.code,
       });
     }
   }
@@ -209,7 +198,8 @@ export class OrganizationController {
       const isSuperAdminUser = isSuperAdmin(user);
       const scopeTenantId = isSuperAdminUser ? undefined : user?.tenantId;
 
-      const updated = await organizationService.updateOrganizationSettings(id, input, scopeTenantId);
+      const trustedActor = extractTrustedActor(req);
+      const updated = await organizationService.updateOrganizationSettings(id, input, scopeTenantId, trustedActor);
       if (!updated) {
         res.status(404).json({
           success: false,
@@ -217,20 +207,6 @@ export class OrganizationController {
         });
         return;
       }
-
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organizations',
-          entityId: id,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { id, settings: input.settings, statutoryIds: input.statutoryIds },
-        })
-        .catch(() => {});
 
       res.status(200).json({
         success: true,
@@ -240,9 +216,11 @@ export class OrganizationController {
       });
     } catch (error: any) {
       const isIsolation = error.message?.includes('Tenant isolation');
-      res.status(isIsolation ? 403 : 400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (isIsolation ? 403 : 400);
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to update organization settings',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update organization settings'),
+        code: error?.code,
       });
     }
   }
@@ -259,7 +237,8 @@ export class OrganizationController {
       const isSuperAdminUser = isSuperAdmin(user);
       const scopeTenantId = isSuperAdminUser ? undefined : user?.tenantId;
 
-      const updated = await organizationService.updateOrganization(id, input, scopeTenantId);
+      const trustedActor = extractTrustedActor(req);
+      const updated = await organizationService.updateOrganization(id, input, scopeTenantId, trustedActor);
       if (!updated) {
         res.status(404).json({
           success: false,
@@ -268,20 +247,6 @@ export class OrganizationController {
         return;
       }
 
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organizations',
-          entityId: id,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { id, name: updated.name, status: updated.status, tier: updated.tier },
-        })
-        .catch(() => {});
-
       res.status(200).json({
         success: true,
         message: 'Organization updated successfully',
@@ -289,9 +254,11 @@ export class OrganizationController {
         organization: updated,
       });
     } catch (error: any) {
-      res.status(400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to update organization',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update organization'),
+        code: error?.code,
       });
     }
   }
@@ -308,29 +275,19 @@ export class OrganizationController {
         const mod = db.modules.get(item);
         return mod ? mod.code : item;
       });
+      // Platform-only modules can never be allocated to an organization (checked before any persistence)
+      db.assertNoPlatformOnlyModules(moduleCodes);
       const user = req.user;
       const isSuperAdminUser = isSuperAdmin(user);
       const scopeTenantId = isSuperAdminUser ? undefined : user?.tenantId;
 
+      const trustedActor = extractTrustedActor(req);
       const activeModules = await organizationService.setOrganizationModules(
         id,
         moduleCodes,
-        scopeTenantId
+        scopeTenantId,
+        trustedActor
       );
-
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organization_modules',
-          entityId: id,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { organizationId: id, modules: activeModules },
-        })
-        .catch(() => {});
 
       res.status(200).json({
         success: true,
@@ -339,9 +296,11 @@ export class OrganizationController {
         modules: activeModules,
       });
     } catch (error: any) {
-      res.status(400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to update module entitlements',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update module entitlements'),
+        code: error?.code,
       });
     }
   }
@@ -353,7 +312,8 @@ export class OrganizationController {
   public async suspendOrganization(req: Request, res: Response): Promise<void> {
     try {
       const id = String(req.params.id);
-      const suspended = await organizationService.suspendOrganization(id);
+      const trustedActor = extractTrustedActor(req);
+      const suspended = await organizationService.suspendOrganization(id, trustedActor);
 
       if (!suspended) {
         res.status(404).json({
@@ -363,20 +323,6 @@ export class OrganizationController {
         return;
       }
 
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organizations',
-          entityId: id,
-          action: 'UPDATE',
-          oldValues: { status: 'Active' },
-          newValues: { status: 'Suspended' },
-        })
-        .catch(() => {});
-
       res.status(200).json({
         success: true,
         message: 'Organization suspended successfully',
@@ -384,9 +330,11 @@ export class OrganizationController {
         organization: suspended,
       });
     } catch (error: any) {
-      res.status(500).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to suspend organization',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to suspend organization'),
+        code: error?.code,
       });
     }
   }
@@ -398,7 +346,8 @@ export class OrganizationController {
   public async deleteOrganization(req: Request, res: Response): Promise<void> {
     try {
       const id = String(req.params.id);
-      const success = await organizationService.deleteOrganization(id);
+      const trustedActor = extractTrustedActor(req);
+      const success = await organizationService.deleteOrganization(id, trustedActor);
 
       if (!success) {
         res.status(404).json({
@@ -408,28 +357,16 @@ export class OrganizationController {
         return;
       }
 
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organizations',
-          entityId: id,
-          action: 'DELETE',
-          oldValues: { id },
-          newValues: null,
-        })
-        .catch(() => {});
-
       res.status(200).json({
         success: true,
         message: 'Organization deleted successfully',
       });
     } catch (error: any) {
-      res.status(500).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to delete organization',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to delete organization'),
+        code: error?.code,
       });
     }
   }
@@ -539,26 +476,8 @@ export class OrganizationController {
       const isSuperAdminUser = isSuperAdmin(req.user);
       const scopeTenantId = isSuperAdminUser ? undefined : req.user?.tenantId;
 
-      const created = await organizationService.createLegalEntity(id, req.body, scopeTenantId);
-
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organization_legal_entities',
-          entityId: created.id,
-          action: 'CREATE',
-          oldValues: null,
-          newValues: {
-            id: created.id,
-            legalName: created.legalName,
-            countryCode: created.countryCode,
-            isPrimary: created.isPrimary,
-          },
-        })
-        .catch(() => {});
+      const created = await organizationService.createLegalEntity(id, req.body, scopeTenantId, trustedActor);
 
       res.status(201).json({
         success: true,
@@ -566,9 +485,11 @@ export class OrganizationController {
         data: created,
       });
     } catch (error: any) {
-      res.status(error.message?.includes('Tenant isolation') ? 403 : 400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to create legal entity',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to create legal entity'),
+        code: error?.code,
       });
     }
   }
@@ -583,30 +504,12 @@ export class OrganizationController {
       const isSuperAdminUser = isSuperAdmin(req.user);
       const scopeTenantId = isSuperAdminUser ? undefined : req.user?.tenantId;
 
-      const updated = await organizationService.updateLegalEntity(id, entityId, req.body, scopeTenantId);
+      const trustedActor = extractTrustedActor(req);
+      const updated = await organizationService.updateLegalEntity(id, entityId, req.body, scopeTenantId, trustedActor);
       if (!updated) {
         res.status(404).json({ success: false, error: `Legal entity '${entityId}' not found` });
         return;
       }
-
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organization_legal_entities',
-          entityId: updated.id,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: {
-            id: updated.id,
-            legalName: updated.legalName,
-            countryCode: updated.countryCode,
-            isPrimary: updated.isPrimary,
-          },
-        })
-        .catch(() => {});
 
       res.status(200).json({
         success: true,
@@ -614,9 +517,11 @@ export class OrganizationController {
         data: updated,
       });
     } catch (error: any) {
-      res.status(error.message?.includes('Tenant isolation') ? 403 : 400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to update legal entity',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update legal entity'),
+        code: error?.code,
       });
     }
   }
@@ -684,29 +589,8 @@ export class OrganizationController {
       const scopeTenantId = isSuperAdminUser ? undefined : req.user?.tenantId;
       const actorId = req.user?.userId;
 
-      const saved = await organizationService.saveStatutoryRegistration(id, entityId, req.body, actorId, scopeTenantId);
-
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organization_statutory_registrations',
-          entityId: saved.id,
-          action: 'UPDATE',
-          oldValues: null,
-          // Explicitly omit sensitive unencrypted identifier from audit log
-          newValues: {
-            id: saved.id,
-            legalEntityId: saved.legalEntityId,
-            identifierDefinitionId: saved.identifierDefinitionId,
-            countryCode: saved.countryCode,
-            maskedValue: saved.maskedValue,
-            registrationStatus: saved.registrationStatus,
-          },
-        })
-        .catch(() => {});
+      const saved = await organizationService.saveStatutoryRegistration(id, entityId, req.body, actorId, scopeTenantId, trustedActor);
 
       res.status(200).json({
         success: true,
@@ -714,9 +598,11 @@ export class OrganizationController {
         data: saved,
       });
     } catch (error: any) {
-      res.status(error.message?.includes('Tenant isolation') ? 403 : 400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to save statutory registration',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to save statutory registration'),
+        code: error?.code,
       });
     }
   }
@@ -733,37 +619,20 @@ export class OrganizationController {
       const scopeTenantId = isSuperAdminUser ? undefined : req.user?.tenantId;
       const actorId = req.user?.userId;
 
+      const trustedActor = extractTrustedActor(req);
       const updated = await organizationService.updateStatutoryRegistration(
         id,
         entityId,
         registrationId,
         req.body,
         actorId,
-        scopeTenantId
+        scopeTenantId,
+        trustedActor
       );
       if (!updated) {
         res.status(404).json({ success: false, error: `Statutory registration '${registrationId}' not found` });
         return;
       }
-
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organization_statutory_registrations',
-          entityId: updated.id,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: {
-            id: updated.id,
-            legalEntityId: updated.legalEntityId,
-            maskedValue: updated.maskedValue,
-            registrationStatus: updated.registrationStatus,
-          },
-        })
-        .catch(() => {});
 
       res.status(200).json({
         success: true,
@@ -771,9 +640,11 @@ export class OrganizationController {
         data: updated,
       });
     } catch (error: any) {
-      res.status(error.message?.includes('Tenant isolation') ? 403 : 400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to update statutory registration',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update statutory registration'),
+        code: error?.code,
       });
     }
   }

@@ -103,7 +103,7 @@ export class DepartmentController {
         return;
       }
 
-      const dept = departmentService.createDepartment(
+      const dept = await departmentService.createDepartment(
         {
           organizationId: parsed.data.organizationId || parsed.data.tenantId,
           parentDepartmentId: parsed.data.parentDepartmentId,
@@ -123,7 +123,12 @@ export class DepartmentController {
         data: dept,
       });
     } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Failed to create department' });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to create department'),
+        code: error?.code,
+      });
     }
   }
 
@@ -149,7 +154,7 @@ export class DepartmentController {
         return;
       }
 
-      const updated = departmentService.updateDepartment(id, parsed.data, actor);
+      const updated = await departmentService.updateDepartment(id, parsed.data, actor);
       res.status(200).json({
         success: true,
         message: 'Department updated successfully',
@@ -157,7 +162,12 @@ export class DepartmentController {
         data: updated,
       });
     } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Failed to update department' });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update department'),
+        code: error?.code,
+      });
     }
   }
 
@@ -177,7 +187,7 @@ export class DepartmentController {
           }
         : undefined;
 
-      const success = departmentService.deleteDepartment(id, actor);
+      const success = await departmentService.deleteDepartment(id, actor);
       if (!success) {
         res.status(404).json({ success: false, error: `Department '${id}' not found` });
         return;
@@ -188,7 +198,12 @@ export class DepartmentController {
         message: 'Department deleted successfully',
       });
     } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Failed to delete department' });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to delete department'),
+        code: error?.code,
+      });
     }
   }
 

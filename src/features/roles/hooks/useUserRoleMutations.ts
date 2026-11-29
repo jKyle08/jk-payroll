@@ -4,11 +4,18 @@
 // ==============================================================================
 
 import { useState, useCallback } from 'react';
-import { UserRoleItem, CreateUserRoleInput, UpdateUserRoleInput } from '../types.js';
+import {
+  UserRoleItem,
+  CreateUserRoleInput,
+  UpdateUserRoleInput,
+  PromoteOrganizationAdminInput,
+  PromoteOrganizationAdminResult,
+} from '../types.js';
 import {
   createUserRole,
   updateUserRole,
   deleteUserRole,
+  promoteOrganizationAdmin,
 } from '../services/user-role.client.js';
 
 export function useUserRoleMutations() {
@@ -62,11 +69,28 @@ export function useUserRoleMutations() {
     }
   }, []);
 
+  const promoteToOrgAdmin = useCallback(
+    async (input: PromoteOrganizationAdminInput): Promise<PromoteOrganizationAdminResult> => {
+      setIsSubmitting(true);
+      setError(null);
+      try {
+        return await promoteOrganizationAdmin(input);
+      } catch (err: any) {
+        setError(err.message || 'Failed to promote member to Organization Admin');
+        throw err;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    []
+  );
+
   return {
     isSubmitting,
     error,
     assignRole,
     updateRole,
     removeRole,
+    promoteToOrgAdmin,
   };
 }

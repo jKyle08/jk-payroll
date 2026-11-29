@@ -1,6 +1,7 @@
 // ==============================================================================
 // JK-PAYROLL: DEPARTMENT TABLE COMPONENT
-// Lists departments in high-density table layout with sorting and actions
+// Lists departments in high-density table layout aligned with Roles & Organizations
+// Design System: Balanced Glossy Graphite
 // File: src/features/departments/components/DepartmentTable.tsx
 // ==============================================================================
 
@@ -12,28 +13,36 @@ import { EmptyState } from '../../../client/components/ui/index.js';
 
 export interface DepartmentTableProps {
   departments: DepartmentItem[];
+  selectedDepartmentId?: string | null;
   isLoading?: boolean;
+  onSelect?: (dept: DepartmentItem) => void;
   onEdit: (dept: DepartmentItem) => void;
   onDelete: (dept: DepartmentItem) => void;
   onAddSubDepartment: (parentDept: DepartmentItem) => void;
+  onMove?: (dept: DepartmentItem) => void;
   startIndex?: number;
   pagination?: React.ReactNode;
 }
 
 export const DepartmentTable: React.FC<DepartmentTableProps> = ({
   departments,
+  selectedDepartmentId,
   isLoading = false,
+  onSelect,
   onEdit,
   onDelete,
   onAddSubDepartment,
+  onMove,
   startIndex = 0,
   pagination,
 }) => {
   if (isLoading) {
     return (
-      <div className="bg-white dark:bg-[#181D2A] rounded-2xl border border-[#E5E7EB] dark:border-white/10 p-12 text-center">
-        <div className="inline-block animate-spin rounded-full h-8 w-8 border-b-2 border-[#0F172A] dark:border-[#CBD5E1] mb-3"></div>
-        <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">Loading department records...</p>
+      <div className="bg-white dark:bg-[#121620] rounded-xl border border-[#E5E7EB] dark:border-white/10 p-12 text-center shadow-xs">
+        <div className="inline-block animate-spin rounded-full h-7 w-7 border-b-2 border-[#0F172A] dark:border-[#CBD5E1] mb-3" />
+        <p className="text-xs text-[#6B7280] dark:text-[#94A3B8]">
+          Loading department records...
+        </p>
       </div>
     );
   }
@@ -49,13 +58,13 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
   }
 
   return (
-    <div className="bg-white dark:bg-[#121620] rounded-2xl border border-[#E5E7EB] dark:border-white/10 shadow-xs">
-      <div className="overflow-x-auto rounded-t-2xl">
-        <table className="w-full min-w-[840px] text-left border-collapse">
+    <div className="bg-white dark:bg-[#121620] rounded-xl border border-[#E5E7EB] dark:border-white/10 shadow-xs">
+      <div className="overflow-x-auto rounded-t-xl">
+        <table className="w-full min-w-[880px] text-left border-collapse">
           <thead>
-            <tr className="bg-[#F8FAFC] dark:bg-[#141924] border-b border-[#E5E7EB] dark:border-white/10 text-[11px] font-bold text-[#6B7280] dark:text-[#64748B] uppercase tracking-wider">
+            <tr className="bg-[#FBFBFC] dark:bg-[#141924] border-b border-[#E5E7EB] dark:border-white/10 text-[11px] font-semibold text-[#6B7280] dark:text-[#64748B] uppercase tracking-wider">
               <th className="py-3 px-3 text-center w-12 font-mono">#</th>
-              <th className="py-3 px-4">Department & Code</th>
+              <th className="py-3 px-4">Department &amp; Code</th>
               <th className="py-3 px-4">Organization</th>
               <th className="py-3 px-4">Hierarchy Depth</th>
               <th className="py-3 px-4">Tree Path</th>
@@ -70,9 +79,12 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
                 key={dept.id}
                 department={dept}
                 index={startIndex + index}
+                isSelected={selectedDepartmentId === dept.id}
+                onSelect={onSelect}
                 onEdit={onEdit}
                 onDelete={onDelete}
                 onAddSubDepartment={onAddSubDepartment}
+                onMove={onMove}
               />
             ))}
           </tbody>
@@ -81,8 +93,11 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
 
       {/* Table Footer: Pagination */}
       {pagination ?? (
-        <div className="px-6 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FBFBFC] dark:bg-[#141924] text-xs text-[#6B7280] dark:text-[#64748B]">
-          Showing <span className="font-semibold text-[#111827] dark:text-[#F8FAFC] font-mono tabular-nums">{departments.length}</span>{' '}
+        <div className="px-6 py-3 border-t border-[#E5E7EB] dark:border-white/10 bg-[#FBFBFC] dark:bg-[#141924] text-xs text-[#6B7280] dark:text-[#64748B] rounded-b-xl">
+          Showing{' '}
+          <span className="font-semibold text-[#111827] dark:text-[#F8FAFC] font-mono tabular-nums">
+            {departments.length}
+          </span>{' '}
           {departments.length === 1 ? 'department' : 'departments'}
         </div>
       )}

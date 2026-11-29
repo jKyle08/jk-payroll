@@ -15,25 +15,25 @@ payrollRoutes.use(authenticateJwt);
 
 payrollRoutes.post(
   '/compute',
-  requirePermission(PERMISSIONS.PAYROLL_COMPUTATION.ADD),
+  requirePermission(PERMISSIONS.PAYROLL_PROCESSING.ADD),
   (req, res) => payrollController.computePayroll(req, res)
 );
 
 payrollRoutes.get(
   '/batches',
-  requirePermission(PERMISSIONS.PAYROLL_COMPUTATION.VIEW),
+  requirePermission(PERMISSIONS.PAYROLL_PROCESSING.VIEW),
   (req, res) => payrollController.getBatches(req, res)
 );
 
 payrollRoutes.get(
   '/batches/:id',
-  requirePermission(PERMISSIONS.PAYROLL_COMPUTATION.VIEW),
+  requirePermission(PERMISSIONS.PAYROLL_PROCESSING.VIEW),
   (req, res) => payrollController.getBatch(req, res)
 );
 
 payrollRoutes.put(
   '/batches/:id/approve',
-  requirePermission(PERMISSIONS.PAYROLL_COMPUTATION.EDIT),
+  requirePermission(PERMISSIONS.PAYROLL_PROCESSING.APPROVE),
   (req, res) => payrollController.approveBatch(req, res)
 );
 

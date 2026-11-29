@@ -40,9 +40,16 @@ export interface UserRoleFormPageProps {
   onSuccess?: (item: UserRoleItem) => void;
 }
 
-const isAssignableOrganizationRole = (role: RoleItemDefinition) =>
-  !role.isSystem &&
-  Boolean(role.organizationId) &&
+export const isAssignableRoleForTenant = (role: RoleItemDefinition, currentTenantId: string) => {
+  if (isProtectedOrganizationRoleCode(role.code)) return false;
+  // If role is SYSTEM (global, organizationId is null or isSystem is true), it is assignable globally
+  if (role.isSystem || !role.organizationId) return true;
+  // If role is CUSTOM, it MUST belong to the target organization
+  return role.organizationId === currentTenantId;
+};
+
+// Legacy helper compatibility
+export const isAssignableOrganizationRole = (role: RoleItemDefinition) =>
   !isProtectedOrganizationRoleCode(role.code);
 
 // Available Default Facilities / Organizations
@@ -363,7 +370,9 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
   const params = useParams<{ id?: string }>();
   const id = userRoleIdOverride || params.id;
   const isEditMode = Boolean(id);
-  const { token } = useAuth();
+  const { user, token } = useAuth();
+  const isSuperAdmin = Boolean(user?.isSuperAdmin);
+  const userTenantId = ((user?.organizationId || user?.tenantId) || DEFAULT_ORGANIZATIONS[0].id) as string;
 
   let navigate: ((path: string) => void) | undefined;
   let searchParams = new URLSearchParams();
@@ -400,8 +409,10 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
   >(DEFAULT_FACILITY_DEPARTMENTS[DEFAULT_ORGANIZATIONS[0].id] || []);
   const [isLoadingDepartments, setIsLoadingDepartments] = useState(false);
 
-  // Form State
-  const [tenantId, setTenantId] = useState<string>(DEFAULT_ORGANIZATIONS[0].id);
+  // Form State: Non-SuperAdmin is strictly locked to their authenticated organization
+  const [tenantId, setTenantId] = useState<string>(
+    isSuperAdmin ? DEFAULT_ORGANIZATIONS[0].id : userTenantId
+  );
   const [userId, setUserId] = useState<string>(AVAILABLE_USERS[0].id);
   const [selectedUserIds, setSelectedUserIds] = useState<string[]>([]);
   const [roleId, setRoleId] = useState<string>(queryRoleId || DEFAULT_ROLES[0].id);
@@ -435,8 +446,8 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
           const list = Array.isArray(json)
             ? json
             : Array.isArray(json.data)
-            ? json.data
-            : [];
+              ? json.data
+              : [];
           if (isMounted && list.length > 0) {
             setOrgList(
               list.map((o: any) => ({
@@ -454,10 +465,10 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
           const list = Array.isArray(json)
             ? json
             : Array.isArray(json.items)
-            ? json.items
-            : Array.isArray(json.data)
-            ? json.data
-            : [];
+              ? json.items
+              : Array.isArray(json.data)
+                ? json.data
+                : [];
           if (isMounted && list.length > 0) {
             setRoleList(
               list.map((r: any) => ({
@@ -480,10 +491,10 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
           const list = Array.isArray(json)
             ? json
             : Array.isArray(json.users)
-            ? json.users
-            : Array.isArray(json.data)
-            ? json.data
-            : [];
+              ? json.users
+              : Array.isArray(json.data)
+                ? json.data
+                : [];
           if (isMounted && list.length > 0) {
             setUserList(
               list.map((u: any) => ({
@@ -522,8 +533,8 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
           const items = Array.isArray(json.data)
             ? json.data
             : Array.isArray(json.items)
-            ? json.items
-            : [];
+              ? json.items
+              : [];
           if (isMounted && items.length > 0) {
             setFacilityDepartments(
               items.map((d: any) => ({
@@ -569,8 +580,8 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
           const items = Array.isArray(json.data)
             ? json.data
             : Array.isArray(json.items)
-            ? json.items
-            : [];
+              ? json.items
+              : [];
           if (isMounted && items.length > 0) {
             setRoleList((prev) => {
               const customRoles = items.map((r: any) => ({
@@ -598,12 +609,12 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
     };
   }, [tenantId, token]);
 
-  // Available roles for the selected organization scope (FK: organization_id is null or equals tenantId)
+  const effectiveTenantId = isSuperAdmin ? tenantId : userTenantId;
+
+  // Available roles for the selected organization scope (FK: organization_id is null or equals effectiveTenantId)
   const availableOrgRoles = useMemo(() => {
-    return roleList.filter(
-      (r) => r.organizationId === tenantId && isAssignableOrganizationRole(r)
-    );
-  }, [roleList, tenantId]);
+    return roleList.filter((r) => isAssignableRoleForTenant(r, effectiveTenantId));
+  }, [roleList, effectiveTenantId]);
 
   // Ensure roleId is valid for the current organization
   useEffect(() => {
@@ -660,12 +671,13 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
 
   const activeOrg = useMemo(() => {
     return (
-      orgList.find((o) => o.id === tenantId) || orgList[0] || DEFAULT_ORGANIZATIONS[0]
+      orgList.find((o) => o.id === effectiveTenantId) || orgList[0] || DEFAULT_ORGANIZATIONS[0]
     );
-  }, [orgList, tenantId]);
+  }, [orgList, effectiveTenantId]);
 
   // Facility Change: resets user selections, resets department to 'All', retains immediate visibility
   const handleTenantChange = (newTenantId: string) => {
+    if (!isSuperAdmin) return;
     setTenantId(newTenantId);
     setSelectedUserIds([]);
     setSelectedDeptFilter('All'); // Show all employees of the newly selected facility immediately
@@ -692,11 +704,11 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
   // Candidates belonging to the selected organization/facility scope
   const facilityEmployees = useMemo(() => {
     return userList.filter((u) => {
-      if (!u.tenantId) return true;
-      if (tenantId === '00000000-0000-0000-0000-000000000000') return true;
-      return u.tenantId === tenantId;
+      if (!u.tenantId) return false;
+      if (isSuperAdmin && effectiveTenantId === '00000000-0000-0000-0000-000000000000') return true;
+      return u.tenantId === effectiveTenantId;
     });
-  }, [userList, tenantId]);
+  }, [userList, effectiveTenantId, isSuperAdmin]);
 
   // Employees filtered by department selection
   const departmentEmployees = useMemo(() => {
@@ -868,13 +880,22 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
     setSuccessMessage(null);
 
     const targetIds = isEditMode ? [userId] : selectedUserIds;
-    if (targetIds.length === 0 || !roleId || !tenantId) return;
+    if (targetIds.length === 0 || !roleId || !effectiveTenantId) return;
+
+    // Validate that every selected user belongs to the authorized organization
+    for (const uId of targetIds) {
+      const candidate = userList.find((u) => u.id === uId);
+      if (candidate && candidate.tenantId !== effectiveTenantId) {
+        toast.error('common.error', { description: `User ${candidate.name} does not belong to the authorized organization.` });
+        return;
+      }
+    }
 
     try {
       let result: UserRoleItem;
       if (isEditMode && id) {
         result = await updateRole(id, {
-          tenantId,
+          tenantId: effectiveTenantId,
           userId,
           roleId,
           isActive,
@@ -882,7 +903,7 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
       } else {
         const promises = targetIds.map((uId) =>
           assignRole({
-            tenantId,
+            tenantId: effectiveTenantId,
             userId: uId,
             roleId,
             isActive: true,
@@ -894,9 +915,8 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
 
       const successMsg = isEditMode
         ? 'User role assignment updated successfully.'
-        : `Security role "${activeRole.name}" successfully assigned to ${targetIds.length} team member${
-            targetIds.length > 1 ? 's' : ''
-          }.`;
+        : `Security role "${activeRole.name}" successfully assigned to ${targetIds.length} team member${targetIds.length > 1 ? 's' : ''
+        }.`;
 
       setSuccessMessage(successMsg);
       if (isEditMode) {
@@ -998,11 +1018,13 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
             isLoading={isSubmitting}
             leftIcon={<ShieldCheck className="w-4 h-4" />}
           >
-            {selectedUserIds.length > 1
-              ? `Assign Role to ${selectedUserIds.length} Users`
-              : selectedUserIds.length === 1
-              ? 'Assign Role to 1 User'
-              : 'Assign Role'}
+            {isEditMode
+              ? 'Save Changes'
+              : selectedUserIds.length > 1
+                ? `Assign Role to ${selectedUserIds.length} Users`
+                : selectedUserIds.length === 1
+                  ? 'Assign Role to 1 User'
+                  : 'Assign Role'}
           </Button>
         </div>
       </div>
@@ -1049,11 +1071,16 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
             </Badge>
           </div>
 
-          {/* Two-Column Responsive Grid */}
+          {/* Responsive Grid */}
           <div
-            className={`grid grid-cols-1 ${
-              isEditMode ? 'md:grid-cols-3' : 'md:grid-cols-2'
-            } gap-5`}
+            className={`grid grid-cols-1 ${isSuperAdmin
+                ? isEditMode
+                  ? 'md:grid-cols-3'
+                  : 'md:grid-cols-2'
+                : isEditMode
+                  ? 'md:grid-cols-2'
+                  : ''
+              } gap-5`}
           >
             {/* 1. Security Role (Required - Foreign Key Filtered by Facility) */}
             <div className="space-y-1.5">
@@ -1071,21 +1098,23 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
               </p>
             </div>
 
-            {/* 2. Facility Organization Scope (Required) */}
-            <div className="space-y-1.5">
-              <label className="block text-xs font-semibold text-[#111827] dark:text-[#CBD5E1]">
-                Facility / Organization Scope <span className="text-rose-500">*</span>
-              </label>
-              <SearchableSelect
-                value={tenantId}
-                onChange={handleTenantChange}
-                searchPlaceholder="Search facilities..."
-                options={orgOptions}
-              />
-              <p className="text-[11px] text-[#6B7280] dark:text-[#64748B]">
-                Selected facility defines the tenant boundary for roles and employees.
-              </p>
-            </div>
+            {/* 2. Facility Organization Scope (SuperAdmin only) */}
+            {isSuperAdmin && (
+              <div className="space-y-1.5">
+                <label className="block text-xs font-semibold text-[#111827] dark:text-[#CBD5E1]">
+                  Facility / Organization Scope <span className="text-rose-500">*</span>
+                </label>
+                <SearchableSelect
+                  value={tenantId}
+                  onChange={handleTenantChange}
+                  searchPlaceholder="Search facilities..."
+                  options={orgOptions}
+                />
+                <p className="text-[11px] text-[#6B7280] dark:text-[#64748B]">
+                  Selected facility defines the tenant boundary for roles and employees.
+                </p>
+              </div>
+            )}
 
             {/* Operational Status (Edit Mode Only) */}
             {isEditMode && (
@@ -1097,11 +1126,10 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsActive(true)}
-                    className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                      isActive
+                    className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center justify-center gap-2 transition-all cursor-pointer ${isActive
                         ? 'border-[#0F172A] dark:border-white/30 bg-[#0F172A] dark:bg-[#202637] text-white dark:text-[#F8FAFC] shadow-xs'
                         : 'border-[#E5E7EB] dark:border-white/10 bg-white dark:bg-[#121620] text-[#475569] dark:text-[#94A3B8] hover:bg-[#F8FAFC] dark:hover:bg-[#141924]'
-                    }`}
+                      }`}
                   >
                     <span className="w-2 h-2 rounded-full bg-[#22A06B]" />
                     <span>Active</span>
@@ -1110,11 +1138,10 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
                   <button
                     type="button"
                     onClick={() => setIsActive(false)}
-                    className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center justify-center gap-2 transition-all cursor-pointer ${
-                      !isActive
+                    className={`h-9 px-3 rounded-lg text-xs font-medium border flex items-center justify-center gap-2 transition-all cursor-pointer ${!isActive
                         ? 'border-[#0F172A] dark:border-white/30 bg-[#0F172A] dark:bg-[#202637] text-white dark:text-[#F8FAFC] shadow-xs'
                         : 'border-[#E5E7EB] dark:border-white/10 bg-white dark:bg-[#121620] text-[#475569] dark:text-[#94A3B8] hover:bg-[#F8FAFC] dark:hover:bg-[#141924]'
-                    }`}
+                      }`}
                   >
                     <span className="w-2 h-2 rounded-full bg-[#DC6262]" />
                     <span>Inactive</span>
@@ -1339,8 +1366,8 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
                         {userSearch.trim()
                           ? `No person named "${userSearch}" found in this selection.`
                           : roleStatusFilter === 'UNASSIGNED'
-                          ? 'All team members in this selection already have assigned roles.'
-                          : 'Try adjusting the department or role filter.'}
+                            ? 'All team members in this selection already have assigned roles.'
+                            : 'Try adjusting the department or role filter.'}
                       </p>
                     </td>
                   </tr>
@@ -1365,13 +1392,12 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
                         onClick={() => {
                           if (!alreadyAssigned) handleToggleUser(u.id);
                         }}
-                        className={`transition-colors select-none ${
-                          alreadyAssigned
+                        className={`transition-colors select-none ${alreadyAssigned
                             ? 'opacity-60 bg-slate-50/50 dark:bg-[#121620]/40 cursor-not-allowed'
                             : isSelected
-                            ? 'bg-[#0F172A]/5 dark:bg-[#202637] border-l-3 border-[#0F172A] dark:border-[#CBD5E1] font-medium cursor-pointer'
-                            : 'hover:bg-[#F8FAFC] dark:hover:bg-white/[0.03] border-l-3 border-transparent cursor-pointer'
-                        }`}
+                              ? 'bg-[#0F172A]/5 dark:bg-[#202637] border-l-3 border-[#0F172A] dark:border-[#CBD5E1] font-medium cursor-pointer'
+                              : 'hover:bg-[#F8FAFC] dark:hover:bg-white/[0.03] border-l-3 border-transparent cursor-pointer'
+                          }`}
                       >
                         {/* Checkbox */}
                         <td
@@ -1390,11 +1416,10 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
                                 ? 'User already has this role'
                                 : undefined
                             }
-                            className={`w-4 h-4 rounded text-[#0F172A] focus:ring-[#0F172A] border-[#D1D5DB] dark:border-white/20 dark:bg-[#121620] ${
-                              alreadyAssigned
+                            className={`w-4 h-4 rounded text-[#0F172A] focus:ring-[#0F172A] border-[#D1D5DB] dark:border-white/20 dark:bg-[#121620] ${alreadyAssigned
                                 ? 'cursor-not-allowed opacity-40'
                                 : 'cursor-pointer'
-                            }`}
+                              }`}
                           />
                         </td>
 
@@ -1553,11 +1578,13 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
               isLoading={isSubmitting}
               leftIcon={<ShieldCheck className="w-4 h-4" />}
             >
-              {selectedUserIds.length > 1
-                ? `Assign Role to ${selectedUserIds.length} Users`
-                : selectedUserIds.length === 1
-                ? 'Assign Role to 1 User'
-                : 'Assign Role'}
+              {isEditMode
+                ? 'Save Changes'
+                : selectedUserIds.length > 1
+                  ? `Assign Role to ${selectedUserIds.length} Users`
+                  : selectedUserIds.length === 1
+                    ? 'Assign Role to 1 User'
+                    : 'Assign Role'}
             </Button>
           </div>
         </div>

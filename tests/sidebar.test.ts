@@ -108,13 +108,14 @@ describe('Sidebar Navigation Permission Logic', () => {
       const visibleIds = visibleItems.map((i) => i.id);
 
       // Core modules are visible (Role Directory is in sidebar, User Role is assigned via Role Directory)
-      expect(visibleIds).toContain('dashboard');
       expect(visibleIds).toContain('departments');
       expect(visibleIds).toContain('employee-profiles');
       expect(visibleIds).toContain('roles-directory');
       expect(visibleIds).not.toContain('employee-roles');
 
-      // Unallocated add-on modules are hidden
+      // Unallocated add-on & platform-only modules are hidden
+      expect(visibleIds).not.toContain('admin-dashboard');
+      expect(visibleIds).not.toContain('super-admin-dashboard');
       expect(visibleIds).not.toContain('payroll-computation');
       expect(visibleIds).not.toContain('request-for-leave');
       expect(visibleIds).not.toContain('type-of-leave');
@@ -127,6 +128,7 @@ describe('Sidebar Navigation Permission Logic', () => {
         'Department',
         'EmployeeProfile',
         'RolePermission',
+        'AdminDashboard',
         'PayrollProcessing',
         'TypeOfLeave',
         'RequestForLeave',
@@ -143,7 +145,8 @@ describe('Sidebar Navigation Permission Logic', () => {
 
       const visibleIds = visibleItems.map((i) => i.id);
 
-      expect(visibleIds).toContain('dashboard');
+      expect(visibleIds).toContain('admin-dashboard');
+      expect(visibleIds).not.toContain('super-admin-dashboard');
       expect(visibleIds).toContain('departments');
       expect(visibleIds).toContain('payroll-computation');
       expect(visibleIds).toContain('request-for-leave');

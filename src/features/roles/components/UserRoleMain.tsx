@@ -16,12 +16,14 @@ import {
 import { useNavigate } from 'react-router-dom';
 import { useUserRoles } from '../hooks/useUserRoles.js';
 import { useUserRoleMutations } from '../hooks/useUserRoleMutations.js';
+import { UserRoleItem } from '../types.js';
 import { UserRoleToolbar } from './UserRoleToolbar.js';
 import { UserRoleTable } from './UserRoleTable.js';
 import { ConfirmDialog } from '../../../client/components/ui/ConfirmDialog.js';
 import { KpiCard } from '../../../client/components/ui/KpiCard.js';
 import { Pagination, usePagination } from '../../../client/components/ui/Pagination.js';
 import { toast } from '../../../client/components/ui/index.js';
+import { useAuth } from '../../auth/hooks/use-auth.js';
 
 export interface UserRoleMainProps {
   onNavigateToCreate?: () => void;
@@ -34,6 +36,10 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
   onNavigateToEdit,
   onNavigateToAddRole,
 }) => {
+  const { user } = useAuth();
+  const isSuperAdmin = Boolean(user?.isSuperAdmin);
+  const canPromoteOrgAdmin = Boolean(user?.isOrganizationOwner === true && !isSuperAdmin);
+
   let navigate: ((path: string) => void) | undefined;
   try {
     navigate = useNavigate();
@@ -85,13 +91,17 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
     resetFilters,
   } = useUserRoles();
 
-  const { removeRole } = useUserRoleMutations();
+  const { removeRole, promoteToOrgAdmin } = useUserRoleMutations();
 
   const pagination = usePagination(userRoles, serverPageSize, totalCount);
 
   // Confirmation dialog state for deletion
   const [deleteId, setDeleteId] = useState<string | null>(null);
   const [isDeleting, setIsDeleting] = useState(false);
+
+  // Confirmation dialog state for owner-only ORG_ADMIN promotion (PO-DEC-05 / PO-DEC-05b)
+  const [promoteTarget, setPromoteTarget] = useState<UserRoleItem | null>(null);
+  const [isPromoting, setIsPromoting] = useState(false);
 
   const confirmDelete = async () => {
     if (!deleteId) return;
@@ -105,6 +115,25 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
       toast.fromError(err, 'Failed to remove role assignment');
     } finally {
       setIsDeleting(false);
+    }
+  };
+
+  const confirmPromote = async () => {
+    if (!promoteTarget || isPromoting) return;
+    setIsPromoting(true);
+    try {
+      const result = await promoteToOrgAdmin({ targetUserId: promoteTarget.userId });
+      if (result.changed) {
+        toast.success('users.org_admin_promoted', { name: promoteTarget.userName });
+      } else {
+        toast.info('users.org_admin_already_assigned', { name: promoteTarget.userName });
+      }
+      setPromoteTarget(null);
+      refetch();
+    } catch (err: any) {
+      toast.fromError(err, 'Failed to promote member to Organization Admin');
+    } finally {
+      setIsPromoting(false);
     }
   };
 
@@ -133,7 +162,7 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
       </div>
 
       {/* 2. KPI Summary Cards */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className={`grid grid-cols-1 sm:grid-cols-2 ${isSuperAdmin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-4`}>
         <KpiCard
           label="Total User Roles"
           value={kpis.total}
@@ -148,13 +177,15 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
           tone="emerald"
           icon={<CheckCircle2 className="w-5 h-5" />}
         />
-        <KpiCard
-          label="Organizations Covered"
-          value={kpis.uniqueTenants}
-          suffix="tenants"
-          tone="slate"
-          icon={<Building2 className="w-5 h-5" />}
-        />
+        {isSuperAdmin && (
+          <KpiCard
+            label="Organizations Covered"
+            value={kpis.uniqueTenants}
+            suffix="tenants"
+            tone="slate"
+            icon={<Building2 className="w-5 h-5" />}
+          />
+        )}
         <KpiCard
           label="Distinct Roles"
           value={kpis.uniqueRoles}
@@ -175,6 +206,7 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
       {/* 3. Filter Toolbar */}
       <UserRoleToolbar
         filters={filters}
+        isSuperAdmin={isSuperAdmin}
         onSearchChange={updateSearch}
         onTenantChange={updateTenantFilter}
         onRoleChange={updateRoleFilter}
@@ -209,12 +241,16 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
         onEdit={handleEdit}
         onDelete={(id) => setDeleteId(id)}
         onAddNew={handleAddNew}
+        canPromoteOrgAdmin={canPromoteOrgAdmin}
+        currentUserId={user?.userId}
+        currentTenantId={user?.tenantId}
+        onPromoteOrgAdmin={canPromoteOrgAdmin ? (item) => setPromoteTarget(item) : undefined}
       />
 
-      {/* 5. Universal Confirmation Dialog */}
+      {/* 5. Universal Confirmation Dialog (Revoke Role) */}
       <ConfirmDialog
         isOpen={Boolean(deleteId)}
-        title="Revoke User Role"
+        title="Revoke User Role?"
         description="Are you sure you want to delete this user role? The user will immediately lose privileges associated with this role."
         confirmText="Revoke Role"
         cancelText="Cancel"
@@ -222,6 +258,25 @@ export const UserRoleMain: React.FC<UserRoleMainProps> = ({
         isLoading={isDeleting}
         onConfirm={confirmDelete}
         onClose={() => setDeleteId(null)}
+      />
+
+      {/* 6. Owner-Only ORG_ADMIN Promotion Confirmation Dialog */}
+      <ConfirmDialog
+        isOpen={Boolean(promoteTarget)}
+        title="Promote Member to Organization Admin?"
+        description={
+          promoteTarget
+            ? `Promote ${promoteTarget.userName} (${promoteTarget.userEmail}, currently ${promoteTarget.roleName}) to Organization Admin? This grants organization administrative authority only and does not transfer organization ownership.`
+            : ''
+        }
+        confirmText="Promote to Org Admin"
+        cancelText="Cancel"
+        isDestructive={false}
+        isLoading={isPromoting}
+        onConfirm={confirmPromote}
+        onClose={() => {
+          if (!isPromoting) setPromoteTarget(null);
+        }}
       />
     </div>
   );

@@ -26,6 +26,7 @@ import {
 } from '../../shared/types/index.js';
 import { AuditLogEntry, AuditLogsFilterQuery } from '../../features/audit-logs/types.js';
 import { isProtectedOrganizationRoleCode } from '../../shared/constants/role-security.js';
+import { isPlatformOnlyModule } from '../../shared/constants/permissions.js';
 
 export class DatabaseRepository {
   public tenants = new Map<string, Tenant>();
@@ -153,6 +154,40 @@ export class DatabaseRepository {
         description: 'Per-user explicit grant and revoke overrides',
         createdAt: new Date(),
       },
+      {
+        id: 'a0000000-0000-0000-0000-000000000020',
+        code: 'AuditLogs',
+        name: 'Audit Logs',
+        category: 'Administration',
+        description: 'Immutable security audit trail inspection and compliance reporting',
+        createdAt: new Date(),
+      },
+      {
+        id: 'a0000000-0000-0000-0000-000000000021',
+        code: 'Delegation',
+        name: 'Permission Delegation',
+        category: 'Administration',
+        description: 'Time-bounded, revocable permission delegation management',
+        createdAt: new Date(),
+      },
+
+      {
+        id: 'a0000000-0000-0000-0000-000000000022',
+        code: 'AdminDashboard',
+        name: 'Admin Dashboard',
+        category: 'Administration',
+        description: 'Organization-level operational overview (workforce, departments, payroll status, activity)',
+        createdAt: new Date(),
+      },
+      {
+        // PLATFORM-ONLY: no module actions, never allocatable (see assertNoPlatformOnlyModules)
+        id: 'a0000000-0000-0000-0000-000000000023',
+        code: 'SuperAdminDashboard',
+        name: 'Super Admin Dashboard',
+        category: 'Platform',
+        description: 'Platform-wide monitoring overview. Restricted to the Platform Super Admin.',
+        createdAt: new Date(),
+      },
 
       // Business & Transaction Modules
       {
@@ -265,6 +300,18 @@ export class DatabaseRepository {
       { id: 'b0000000-0000-0000-0000-000000000183', moduleId: 'a0000000-0000-0000-0000-000000000018', action: 'Edit', fullKey: 'UserPermission.Edit', createdAt: new Date() },
       { id: 'b0000000-0000-0000-0000-000000000184', moduleId: 'a0000000-0000-0000-0000-000000000018', action: 'Delete', fullKey: 'UserPermission.Delete', createdAt: new Date() },
 
+      // AuditLogs (PO-DEC-06)
+      { id: 'b0000000-0000-0000-0000-000000000201', moduleId: 'a0000000-0000-0000-0000-000000000020', action: 'View', fullKey: 'AuditLogs.View', createdAt: new Date() },
+
+      // Delegation (PO-DEC-07 catalog entries only)
+      { id: 'b0000000-0000-0000-0000-000000000211', moduleId: 'a0000000-0000-0000-0000-000000000021', action: 'View', fullKey: 'Delegation.View', createdAt: new Date() },
+      { id: 'b0000000-0000-0000-0000-000000000212', moduleId: 'a0000000-0000-0000-0000-000000000021', action: 'Create', fullKey: 'Delegation.Create', createdAt: new Date() },
+      { id: 'b0000000-0000-0000-0000-000000000213', moduleId: 'a0000000-0000-0000-0000-000000000021', action: 'Edit', fullKey: 'Delegation.Edit', createdAt: new Date() },
+      { id: 'b0000000-0000-0000-0000-000000000214', moduleId: 'a0000000-0000-0000-0000-000000000021', action: 'Revoke', fullKey: 'Delegation.Revoke', createdAt: new Date() },
+
+      // AdminDashboard (View only; SuperAdminDashboard intentionally has NO actions)
+      { id: 'b0000000-0000-0000-0000-000000000221', moduleId: 'a0000000-0000-0000-0000-000000000022', action: 'View', fullKey: 'AdminDashboard.View', createdAt: new Date() },
+
       // TypeOfLeave
       { id: '20000000-0000-0000-0000-000000000001', moduleId: '10000000-0000-0000-0000-000000000001', action: 'View', fullKey: 'TypeOfLeave.View', createdAt: new Date() },
       { id: '20000000-0000-0000-0000-000000000002', moduleId: '10000000-0000-0000-0000-000000000001', action: 'Add', fullKey: 'TypeOfLeave.Add', createdAt: new Date() },
@@ -283,6 +330,7 @@ export class DatabaseRepository {
       { id: '20000000-0000-0000-0000-000000000022', moduleId: '10000000-0000-0000-0000-000000000003', action: 'Add', fullKey: 'PayrollProcessing.Add', createdAt: new Date() },
       { id: '20000000-0000-0000-0000-000000000023', moduleId: '10000000-0000-0000-0000-000000000003', action: 'Edit', fullKey: 'PayrollProcessing.Edit', createdAt: new Date() },
       { id: '20000000-0000-0000-0000-000000000024', moduleId: '10000000-0000-0000-0000-000000000003', action: 'Delete', fullKey: 'PayrollProcessing.Delete', createdAt: new Date() },
+      { id: '20000000-0000-0000-0000-000000000025', moduleId: '10000000-0000-0000-0000-000000000003', action: 'Approve', fullKey: 'PayrollProcessing.Approve', createdAt: new Date() },
 
       // EmployeeProfile
       { id: '20000000-0000-0000-0000-000000000031', moduleId: '10000000-0000-0000-0000-000000000004', action: 'View', fullKey: 'EmployeeProfile.View', createdAt: new Date() },
@@ -355,6 +403,7 @@ export class DatabaseRepository {
       { parentActionId: '20000000-0000-0000-0000-000000000022', impliedActionId: '20000000-0000-0000-0000-000000000021', createdAt: new Date() },
       { parentActionId: '20000000-0000-0000-0000-000000000023', impliedActionId: '20000000-0000-0000-0000-000000000021', createdAt: new Date() },
       { parentActionId: '20000000-0000-0000-0000-000000000024', impliedActionId: '20000000-0000-0000-0000-000000000021', createdAt: new Date() },
+      { parentActionId: '20000000-0000-0000-0000-000000000025', impliedActionId: '20000000-0000-0000-0000-000000000021', createdAt: new Date() },
 
       // EmployeeProfile
       { parentActionId: '20000000-0000-0000-0000-000000000032', impliedActionId: '20000000-0000-0000-0000-000000000031', createdAt: new Date() },
@@ -1725,6 +1774,19 @@ export class DatabaseRepository {
   // ----------------------------------------------------------------------------
   // TIER 1: TENANT MODULE ENTITLEMENT (Super Admin -> Tenant)
   // ----------------------------------------------------------------------------
+  /**
+   * Platform-only modules (e.g. SuperAdminDashboard) can never be allocated to an organization
+   * or department, regardless of the caller. Accepts module IDs or module codes.
+   */
+  public assertNoPlatformOnlyModules(moduleRefs: string[]): void {
+    for (const ref of moduleRefs) {
+      const code = this.modules.get(ref)?.code ?? ref;
+      if (isPlatformOnlyModule(code)) {
+        throw new Error(`Module '${code}' is platform-restricted and cannot be allocated to organizations or departments`);
+      }
+    }
+  }
+
   public setTenantModules(tenantId: string, moduleIds: string[]): TenantModule[] {
     const tenant = this.getTenantById(tenantId);
     if (!tenant) {
@@ -1737,6 +1799,7 @@ export class DatabaseRepository {
         throw new Error(`Module ID ${mId} does not exist in module catalog`);
       }
     }
+    this.assertNoPlatformOnlyModules(moduleIds);
 
     // Replace tenant modules
     this.tenantModules = this.tenantModules.filter((tm) => tm.tenantId !== tenantId);
@@ -1773,6 +1836,8 @@ export class DatabaseRepository {
     if (!dept || dept.tenantId !== tenantId) {
       throw new Error(`Department ${departmentId} does not belong to tenant ${tenantId}`);
     }
+
+    this.assertNoPlatformOnlyModules(moduleIds);
 
     // SECURITY CONSTRAINT: Cannot allocate module unless tenant has it active in Tier 1!
     for (const mId of moduleIds) {
@@ -1895,6 +1960,8 @@ export class DatabaseRepository {
     }
 
     // Super Admin & Tenant Admin have full access to all tenant-enabled modules
+    // PO-DEC-06 / PO-DEC-07: Non-owner ORG_ADMINs never receive implicit AuditLogs.View,
+    // PayrollProcessing.Approve, or Delegation.* grants without explicit assignment.
     if (
       profile.isSuperAdmin ||
       member.isOwner ||
@@ -1902,8 +1969,38 @@ export class DatabaseRepository {
     ) {
       const activeTenantModules = this.getTenantModules(tenantId);
       const activeModuleIds = new Set(activeTenantModules.map((m) => m.id));
+      const isNonOwnerAdmin = !profile.isSuperAdmin && !member.isOwner;
+      const explicitActionIds = isNonOwnerAdmin
+        ? new Set<string>(
+            this.userPermissions
+              .filter((up) => up.tenantId === tenantId && up.userId === userId)
+              .map((up) => up.moduleActionId)
+          )
+        : null;
+      if (isNonOwnerAdmin && explicitActionIds) {
+        for (const ur of this.userRoles.values()) {
+          if (ur.tenantId !== tenantId || ur.userId !== userId || ur.isActive === false) continue;
+          const role = this.roles.get(ur.roleId);
+          if (!role || !role.isActive) continue;
+          if (role.organizationId !== null && role.organizationId !== tenantId) continue;
+          for (const rp of this.rolePermissions.values()) {
+            if (rp.roleId === ur.roleId) explicitActionIds.add(rp.actionId);
+          }
+        }
+      }
       return Array.from(this.moduleActions.values())
-        .filter((ma) => activeModuleIds.has(ma.moduleId))
+        .filter((ma) => {
+          if (!activeModuleIds.has(ma.moduleId)) return false;
+          if (
+            isNonOwnerAdmin &&
+            (ma.fullKey === 'AuditLogs.View' ||
+              ma.fullKey === 'PayrollProcessing.Approve' ||
+              ma.fullKey.startsWith('Delegation.'))
+          ) {
+            return Boolean(explicitActionIds?.has(ma.id));
+          }
+          return true;
+        })
         .map((ma) => ma.fullKey);
     }
 
@@ -2086,13 +2183,13 @@ export class DatabaseRepository {
       updatedAt: new Date(),
     };
     if (data.tenantId !== undefined || data.userId !== undefined || data.roleId !== undefined) {
-      this.assertUserRoleAssignment(updated.tenantId, updated.userId, updated.roleId);
+      this.assertUserRoleAssignment(updated.tenantId, updated.userId, updated.roleId, id);
     }
     this.userRoles.set(id, updated);
     return updated;
   }
 
-  private assertUserRoleAssignment(organizationId: string, userId: string, roleId: string): void {
+  private assertUserRoleAssignment(organizationId: string, userId: string, roleId: string, excludeId?: string): void {
     const role = this.roles.get(roleId);
     if (!role) throw new Error(`Role with ID '${roleId}' not found`);
     if (isProtectedOrganizationRoleCode(role.code)) {
@@ -2109,10 +2206,183 @@ export class DatabaseRepository {
     if (!membership || !membership.isActive) {
       throw new Error('Target user does not have an active membership in the organization');
     }
+
+    // Database-level uniqueness constraint simulation: (organization_id, user_id, role_id)
+    const duplicate = Array.from(this.userRoles.values()).find(
+      (ur) => ur.tenantId === organizationId && ur.userId === userId && ur.roleId === roleId && ur.id !== excludeId
+    );
+    if (duplicate) {
+      throw Object.assign(
+        new Error('duplicate key value violates unique constraint "user_roles_pkey"'),
+        { code: '23505', statusCode: 409 }
+      );
+    }
   }
 
   public deleteUserRole(id: string): boolean {
     return this.userRoles.delete(id);
+  }
+
+  /**
+   * Dedicated owner-only promotion mirror for offline in-memory test mode (PO-DEC-05 / PO-DEC-05b).
+   * Production and hosted development always invoke public.rpc_assign_organization_admin() in PostgreSQL.
+   */
+  public promoteOrganizationAdmin(params: {
+    organizationId: string;
+    actorId: string;
+    targetUserId: string;
+    roleId?: string;
+  }): { success: boolean; changed: boolean; userId: string; roleId: string; organizationId: string } {
+    const { organizationId, actorId, targetUserId } = params;
+
+    const org = this.getTenantById(organizationId);
+    if (!org || !org.isActive || (org.status && org.status !== 'Active')) {
+      throw Object.assign(new Error('Organization is inactive or expired'), {
+        statusCode: 403,
+        code: 'ORGANIZATION_INACTIVE',
+      });
+    }
+    if (org.endDate && new Date(org.endDate).getTime() < Date.now()) {
+      throw Object.assign(new Error('Organization is inactive or expired'), {
+        statusCode: 403,
+        code: 'ORGANIZATION_INACTIVE',
+      });
+    }
+
+    const actorProfile = this.getProfileById(actorId);
+    if (!actorProfile || !actorProfile.isActive || actorProfile.isSuperAdmin) {
+      throw Object.assign(new Error('Only an active organization owner may promote a member to Organization Admin'), {
+        statusCode: 403,
+        code: 'ORGANIZATION_OWNER_REQUIRED',
+      });
+    }
+
+    if (actorId === targetUserId) {
+      throw Object.assign(new Error('Users cannot promote themselves'), {
+        statusCode: 403,
+        code: 'SELF_PROMOTION_FORBIDDEN',
+      });
+    }
+
+    const actorMember = this.getOrganizationMember(organizationId, actorId);
+    if (!actorMember || !actorMember.isActive || !actorMember.isOwner) {
+      throw Object.assign(new Error('Only the verified organization owner may promote a member to Organization Admin'), {
+        statusCode: 403,
+        code: 'ORGANIZATION_OWNER_REQUIRED',
+      });
+    }
+
+    const targetProfile = this.getProfileById(targetUserId);
+    if (!targetProfile || !targetProfile.isActive) {
+      throw Object.assign(new Error('Target user was not found or is inactive'), {
+        statusCode: 404,
+        code: 'TARGET_MEMBER_NOT_FOUND',
+      });
+    }
+    if (targetProfile.isSuperAdmin) {
+      throw Object.assign(new Error('Platform SuperAdmin accounts cannot be promoted to Organization Admin'), {
+        statusCode: 403,
+        code: 'TARGET_SUPERADMIN_FORBIDDEN',
+      });
+    }
+
+    const targetMember = this.getOrganizationMember(organizationId, targetUserId);
+    if (!targetMember || !targetMember.isActive) {
+      throw Object.assign(new Error('Target user is not an active member of this organization'), {
+        statusCode: 404,
+        code: 'TARGET_MEMBER_NOT_FOUND',
+      });
+    }
+    if (targetMember.isOwner) {
+      throw Object.assign(new Error('Organization owner cannot be promoted or modified through this workflow'), {
+        statusCode: 403,
+        code: 'TARGET_OWNER_FORBIDDEN',
+      });
+    }
+
+    // Resolve active tenant-owned CUSTOM ORG_ADMIN role
+    const orgAdminRole = params.roleId
+      ? this.getRoleById(params.roleId)
+      : Array.from(this.roles.values()).find((r) => {
+          const norm = r.code.replace(/[\s_-]+/gu, '').toUpperCase();
+          return (
+            r.organizationId === organizationId &&
+            r.roleType === 'CUSTOM' &&
+            r.isActive &&
+            (norm === 'ORGADMIN' || norm === 'ORGANIZATIONADMIN')
+          );
+        });
+
+    const normalizedCode = orgAdminRole ? orgAdminRole.code.replace(/[\s_-]+/gu, '').toUpperCase() : '';
+    if (
+      !orgAdminRole ||
+      orgAdminRole.organizationId !== organizationId ||
+      orgAdminRole.roleType !== 'CUSTOM' ||
+      !orgAdminRole.isActive ||
+      (normalizedCode !== 'ORGADMIN' && normalizedCode !== 'ORGANIZATIONADMIN')
+    ) {
+      throw Object.assign(new Error('No active organization ORG_ADMIN role is available for promotion'), {
+        statusCode: 400,
+        code: 'INVALID_ORG_ADMIN_ROLE',
+      });
+    }
+
+    const existingUserRoles = Array.from(this.userRoles.values()).filter(
+      (ur) => ur.tenantId === organizationId && ur.userId === targetUserId
+    );
+    const alreadyAssigned =
+      targetMember.roleId === orgAdminRole.id &&
+      existingUserRoles.some((ur) => ur.roleId === orgAdminRole.id && ur.isActive);
+
+    if (alreadyAssigned) {
+      return {
+        success: true,
+        changed: false,
+        userId: targetUserId,
+        roleId: orgAdminRole.id,
+        organizationId,
+      };
+    }
+
+    // Atomically update membership role (never setting isOwner = true) and single user_role record
+    this.organizationMembers.set(`${organizationId}:${targetUserId}`, {
+      ...targetMember,
+      roleId: orgAdminRole.id,
+      isOwner: false,
+      updatedAt: new Date(),
+    });
+
+    if (existingUserRoles.length > 0) {
+      const [primary, ...extras] = existingUserRoles;
+      for (const extra of extras) {
+        this.userRoles.delete(extra.id);
+      }
+      this.userRoles.set(primary.id, {
+        ...primary,
+        roleId: orgAdminRole.id,
+        isActive: true,
+        updatedAt: new Date(),
+      });
+    } else {
+      const id = randomUUID();
+      this.userRoles.set(id, {
+        id,
+        tenantId: organizationId,
+        userId: targetUserId,
+        roleId: orgAdminRole.id,
+        isActive: true,
+        createdAt: new Date(),
+        updatedAt: new Date(),
+      });
+    }
+
+    return {
+      success: true,
+      changed: true,
+      userId: targetUserId,
+      roleId: orgAdminRole.id,
+      organizationId,
+    };
   }
 
   // ----------------------------------------------------------------------------
@@ -2153,7 +2423,11 @@ export class DatabaseRepository {
     let logs = Array.from(this.auditLogs.values());
 
     if (filter.organizationId && filter.organizationId !== 'All') {
-      logs = logs.filter((l) => l.organization_id === filter.organizationId);
+      if (filter.organizationId.toUpperCase() === 'PLATFORM') {
+        logs = logs.filter((l) => l.organization_id === null);
+      } else {
+        logs = logs.filter((l) => l.organization_id === filter.organizationId);
+      }
     }
     if (filter.moduleId && filter.moduleId !== 'All') {
       logs = logs.filter((l) => l.module_id === filter.moduleId);

@@ -19,7 +19,8 @@ export type ModuleCategory =
   | 'Transactions'
   | 'Reports'
   | 'Payroll'
-  | 'Administration';
+  | 'Administration'
+  | 'Platform';
 
 export interface ModuleData {
   id: string;

@@ -8,6 +8,7 @@ import { Request, Response } from 'express';
 import { permissionService } from './services/permission.service.js';
 import { roleService } from '../roles/role.service.js';
 import { db } from '../../server/db/repository.js';
+import { isPlatformOnlyModule } from '../../shared/constants/permissions.js';
 import { auditLogsService, extractTrustedActor } from '../audit-logs/audit-logs.service.js';
 import {
   EvaluatePermissionInput,
@@ -82,7 +83,10 @@ export class AccessControlController {
         return;
       }
 
-      const modules = Array.from(db.modules.values()).map((mod) => ({
+      // Platform-only modules (SuperAdminDashboard) are never exposed in organization permission matrices
+      const modules = Array.from(db.modules.values())
+        .filter((mod) => !isPlatformOnlyModule(mod.code))
+        .map((mod) => ({
         id: mod.id,
         code: mod.code,
         name: mod.name,
@@ -190,6 +194,29 @@ export class AccessControlController {
         }
       }
 
+      const trustedActor = extractTrustedActor(req);
+      const auditOrgId = role.organizationId ?? (isSuper ? null : activeOrgId ?? null);
+      if (!auditOrgId && !isSuper) {
+        res.status(400).json({
+          success: false,
+          error: 'Organization context required for role permissions audit',
+          code: 'ORGANIZATION_CONTEXT_REQUIRED',
+        });
+        return;
+      }
+
+      // WP3-POST-01: Persist audit BEFORE mutating in-memory rolePermissions map
+      await auditLogsService.recordAuditLog({
+        organizationId: auditOrgId,
+        actor: trustedActor,
+        module: 'RBAC',
+        entityType: 'role_permissions',
+        entityId: roleId,
+        action: 'UPDATE',
+        oldValues: null,
+        newValues: { roleId, grantedActionIds },
+      });
+
       // Delete existing role permissions
       for (const [key, rp] of db.rolePermissions.entries()) {
         if (rp.roleId === roleId) {
@@ -208,20 +235,6 @@ export class AccessControlController {
         } as any);
       }
 
-      const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: role.organizationId || activeOrgId || '00000000-0000-0000-0000-000000000000',
-          actor: trustedActor,
-          module: 'RBAC',
-          entityType: 'role_permissions',
-          entityId: roleId,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { roleId, grantedActionIds },
-        })
-        .catch(() => {});
-
       res.status(200).json({
         success: true,
         message: 'Role permissions matrix updated successfully',
@@ -231,9 +244,11 @@ export class AccessControlController {
         },
       });
     } catch (error: any) {
-      res.status(400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to update role permissions matrix',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update role permissions matrix'),
+        code: error?.code,
       });
     }
   }
@@ -275,18 +290,16 @@ export class AccessControlController {
       );
 
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: deptOrg || tenantId,
-          actor: trustedActor,
-          module: 'DEPARTMENTS',
-          entityType: 'department_modules',
-          entityId: departmentId,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { departmentId, moduleIds },
-        })
-        .catch(() => {});
+      await auditLogsService.recordAuditLog({
+        organizationId: deptOrg || tenantId,
+        actor: trustedActor,
+        module: 'DEPARTMENTS',
+        entityType: 'department_modules',
+        entityId: departmentId,
+        action: 'UPDATE',
+        oldValues: null,
+        newValues: { departmentId, moduleIds },
+      });
 
       res.status(200).json({
         success: true,
@@ -294,9 +307,11 @@ export class AccessControlController {
         data: allocated,
       });
     } catch (error: any) {
-      res.status(400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to allocate department modules',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to allocate department modules'),
+        code: error?.code,
       });
     }
   }

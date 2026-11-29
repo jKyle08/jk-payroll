@@ -138,13 +138,29 @@ async function withSupabaseTimeout<T = any>(
 }
 
 /**
- * Retrieves an organization record from in-memory DB or Supabase.
+ * Offline unit-test mode is strictly limited to local Vitest runs without hosted Supabase.
+ * In ALL real runtimes (production, development, staging, and hosted tests), authorization
+ * NEVER reads from or caches into the process-local in-memory repository (WP2-REV-04).
+ */
+function isOfflineUnitTestMode(): boolean {
+  if (process.env.NODE_ENV === 'production') return false;
+  if (process.env.RUN_HOSTED_SUPABASE_TESTS === 'true') return false;
+  return Boolean(
+    process.env.NODE_ENV === 'test' ||
+      process.env.VITEST === 'true' ||
+      process.env.VITEST_WORKER_ID
+  );
+}
+
+/**
+ * Retrieves an organization record from PostgreSQL on every request in live runtimes
+ * (both production and nonproduction), using the in-memory repository strictly in offline unit tests.
  */
 export async function fetchOrganizationById(orgId: string): Promise<Tenant | undefined> {
-  // Production authorization reads lifecycle state from PostgreSQL on every request;
-  // this process-local mirror is only a development/test convenience.
-  const localTenant = process.env.NODE_ENV === 'production' ? undefined : db.getTenantById(orgId);
-  if (localTenant) return localTenant;
+  if (isOfflineUnitTestMode()) {
+    const localTenant = db.getTenantById(orgId);
+    if (localTenant) return localTenant;
+  }
 
   try {
     const supabase = getSupabaseClient();
@@ -156,10 +172,13 @@ export async function fetchOrganizationById(orgId: string): Promise<Tenant | und
         .maybeSingle()
     );
 
-    const remoteTenant = res?.data;
-    if (remoteTenant) {
+    if (res && !res.error) {
+      const remoteTenant = res.data;
+      if (!remoteTenant) {
+        return undefined;
+      }
       const status = remoteTenant.status || (remoteTenant.is_active ? 'Active' : 'Suspended');
-      const tenant: Tenant = {
+      return {
         id: remoteTenant.id,
         name: remoteTenant.name,
         code: remoteTenant.code,
@@ -171,11 +190,9 @@ export async function fetchOrganizationById(orgId: string): Promise<Tenant | und
         createdAt: new Date(remoteTenant.created_at),
         updatedAt: new Date(remoteTenant.updated_at),
       };
-      db.tenants.set(tenant.id, tenant);
-      return tenant;
     }
-  } catch (err) {
-    // Supabase query error or offline test runner
+  } catch {
+    // Fail closed below in live runtimes
   }
 
   return undefined;
@@ -183,41 +200,52 @@ export async function fetchOrganizationById(orgId: string): Promise<Tenant | und
 
 /**
  * Validates that the authenticated user possesses an active membership in the target organization.
+ * WP2-REV-04: Never reads from or writes to process-local in-memory cache in production OR
+ * live nonproduction (development) runtimes. Offline in-memory lookup is strictly restricted
+ * to offline unit tests.
  */
 export async function validateUserOrganizationMembership(
   organizationId: string,
   userId: string
 ): Promise<OrganizationMembershipResult> {
-  // 1. Check in-memory repository
-  const localMember = process.env.NODE_ENV === 'production'
-    ? undefined
-    : db.getOrganizationMember(organizationId, userId);
-  if (localMember) {
-    if (localMember.isActive === false) {
-      return {
-        valid: false,
-        member: localMember,
-        error: 'Forbidden: Organization membership is inactive',
-        code: 'ORGANIZATION_ACCESS_DENIED',
-      };
+  // 1. Offline unit-test fixture repository ONLY (never reachable in production or live development)
+  if (isOfflineUnitTestMode()) {
+    const localMember = db.getOrganizationMember(organizationId, userId);
+    if (localMember) {
+      if (localMember.isActive === false) {
+        return {
+          valid: false,
+          member: localMember,
+          error: 'Forbidden: Organization membership is inactive',
+          code: 'ORGANIZATION_ACCESS_DENIED',
+        };
+      }
+      return { valid: true, member: localMember };
     }
-    return { valid: true, member: localMember };
   }
 
-  // 2. Fallback to Supabase remote PostgreSQL table
+  // 2. Live PostgreSQL lookup on every request (no indefinite process-local caching)
   try {
     const supabase = getSupabaseClient();
     const res = await withSupabaseTimeout(
       supabase
         .from('organization_members')
-        .select('*')
+        .select('id, organization_id, user_id, role_id, department_id, is_owner, is_active, created_at, updated_at')
         .eq('organization_id', organizationId)
         .eq('user_id', userId)
         .maybeSingle()
     );
 
-    const remoteMember = res?.data;
-    if (remoteMember) {
+    if (res && !res.error) {
+      const remoteMember = res.data;
+      if (!remoteMember) {
+        return {
+          valid: false,
+          error: 'Forbidden: User is not an active member of this organization',
+          code: 'ORGANIZATION_ACCESS_DENIED',
+        };
+      }
+
       const member: OrganizationMember = {
         id: remoteMember.id,
         organizationId: remoteMember.organization_id,
@@ -229,7 +257,6 @@ export async function validateUserOrganizationMembership(
         createdAt: new Date(remoteMember.created_at),
         updatedAt: new Date(remoteMember.updated_at),
       };
-      db.organizationMembers.set(`${organizationId}:${userId}`, member);
 
       if (member.isActive === false) {
         return {
@@ -241,13 +268,12 @@ export async function validateUserOrganizationMembership(
       }
       return { valid: true, member };
     }
-  } catch (err) {
-    // Supabase query error
+  } catch {
+    // Fail closed below
   }
 
   // 3. Phase 1.1.1: NO profile-based fallback. profiles.organization_id / token claims are not
   //    membership proof; only an active organization_members record authorizes access.
-
   return {
     valid: false,
     error: 'Forbidden: User is not an active member of this organization',

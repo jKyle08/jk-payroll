@@ -18,6 +18,7 @@ import { OrganizationContext } from '../components/layout/sidebar.js';
 import { PERMISSIONS } from '../../shared/constants/permissions.js';
 import { toast } from '../components/ui/index.js';
 import { useTheme } from '../core/theme/ThemeContext.js';
+import { useSystemAvailability } from '../../features/system-state/index.js';
 
 export interface AppLayoutProps {
   children?: React.ReactNode;
@@ -106,6 +107,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
 
   // Centralized Theme state from ThemeContext
   const { resolvedTheme, toggleTheme } = useTheme();
+  const { availability } = useSystemAvailability();
 
   // Keep internal state in sync with updated props from session wrapper
   useEffect(() => {
@@ -142,6 +144,7 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
       tenantId: org.id,
       tenantName: org.name,
       tenantCode: org.code,
+      isOrganizationOwner: false,
     }));
     setIsSwitcherOpen(false);
     toast.info('organization.switched', { name: org.name, code: org.code });
@@ -183,10 +186,11 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
       slug: (currentUser.tenantName || 'Apex Health Systems')
         .toLowerCase()
         .replace(/\s+/g, '-'),
+      modules: availability?.organization?.allocatedModules,
       sector: 'Healthcare & Payroll',
       currency: 'USD ($)',
     }),
-    [activeTenantCode, currentUser.tenantName, currentUser.tenantId]
+    [activeTenantCode, currentUser.tenantName, currentUser.tenantId, availability?.organization?.allocatedModules]
   );
 
   return (
@@ -208,6 +212,8 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
         roleName={currentUser.role}
         organization={orgContext}
         tenantCode={activeTenantCode}
+        hasAllocatedModules={availability?.organization?.hasAllocatedModules}
+        moduleStatuses={availability?.modules}
         onNavigate={(path) => navigate(path)}
         onSwitchOrganization={() => setIsSwitcherOpen(true)}
       />

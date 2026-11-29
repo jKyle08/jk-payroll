@@ -52,11 +52,20 @@ describe('Phase 5 — Audit Log Attribution & Administrative Mutation Integrity 
     const mockSupabase = {
       from: vi.fn().mockImplementation((table: string) => ({
         select: vi.fn().mockReturnValue({
-          eq: vi.fn().mockImplementation((_col: string, _val: any) => ({
-            maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
+          eq: vi.fn().mockImplementation((col: string, val: any) => ({
+            maybeSingle: vi.fn().mockResolvedValue(
+              table === 'audit_logs' && col === 'id'
+                ? { data: db.getAuditLogById(val), error: null }
+                : { data: null, error: null }
+            ),
             eq: vi.fn().mockImplementation(() => ({
               maybeSingle: vi.fn().mockResolvedValue({ data: null, error: null }),
             })),
+            order: vi.fn().mockReturnValue({
+              range: vi.fn().mockResolvedValue({ data: null, count: 0, error: null }),
+            }),
+          })),
+          is: vi.fn().mockImplementation(() => ({
             order: vi.fn().mockReturnValue({
               range: vi.fn().mockResolvedValue({ data: null, count: 0, error: null }),
             }),

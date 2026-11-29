@@ -9,7 +9,7 @@ export type AuditActorType = 'USER' | 'ADMIN' | 'SUPER_ADMIN' | 'SYSTEM';
 
 export interface AuditLogEntry {
   id: string;
-  organization_id: string;
+  organization_id: string | null;
   actor_id: string | null;
   actor_name: string | null;
   actor_email: string | null;
@@ -23,6 +23,7 @@ export interface AuditLogEntry {
   resource_type?: string;
   resource_id?: string;
   action: AuditAction;
+  event_code?: string;
   old_values: Record<string, any> | null;
   new_values: Record<string, any> | null;
   ip_address: string | null;
@@ -48,7 +49,7 @@ export interface TrustedActor {
   actorType: AuditActorType;
   actorRoleName?: string | null;
   actorDepartmentName?: string | null;
-  organizationId: string;
+  organizationId: string | null;
   ipAddress?: string | null;
   userAgent?: string | null;
 }
@@ -60,6 +61,7 @@ export interface RecordAuditLogInput {
   entityType: string;
   entityId: string;
   action: AuditAction;
+  eventCode?: string;
   oldValues?: Record<string, any> | null;
   newValues?: Record<string, any> | null;
   ipAddress?: string | null;

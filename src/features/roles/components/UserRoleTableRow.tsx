@@ -6,15 +6,57 @@
 // ==============================================================================
 
 import React from 'react';
-import { Edit2, Trash2, Shield, Building2 } from 'lucide-react';
+import { Edit2, Trash2, Shield, ShieldPlus, Building2 } from 'lucide-react';
 import { UserRoleItem } from '../types.js';
 import { Badge, StatusIndicator, TableActionMenu } from '../../../client/components/ui/index.js';
+import type { TableActionItem } from '../../../client/components/ui/TableActionMenu.js';
+import { normalizeRoleCode } from '../../../shared/constants/role-security.js';
+
+export interface PromoteVisibilityActor {
+  userId?: string;
+  tenantId?: string;
+  isOrganizationOwner?: boolean;
+  isSuperAdmin?: boolean;
+}
+
+/**
+ * Pure UI visibility helper for the owner-only ORG_ADMIN promotion action (PO-DEC-05 / PO-DEC-05b).
+ * Backend middleware and PostgreSQL rpc_assign_organization_admin() enforce authorization authoritatively.
+ */
+export function canPromoteMemberToOrgAdmin(
+  item: UserRoleItem,
+  actor?: PromoteVisibilityActor | null
+): boolean {
+  if (!actor || actor.isOrganizationOwner !== true || actor.isSuperAdmin === true) {
+    return false;
+  }
+  if (!item.isActive) return false;
+  if (actor.userId && item.userId === actor.userId) return false;
+  if (actor.tenantId && item.tenantId !== actor.tenantId) return false;
+  if (item.isOwner) return false;
+  if (item.isSuperAdmin) return false;
+
+  const normalizedRole = normalizeRoleCode(item.roleCode || '');
+  if (
+    normalizedRole === 'SUPERADMIN' ||
+    normalizedRole === 'PLATFORMSUPERADMIN' ||
+    normalizedRole === 'ORGADMIN' ||
+    normalizedRole === 'ORGANIZATIONADMIN'
+  ) {
+    return false;
+  }
+  return true;
+}
 
 export interface UserRoleTableRowProps {
   item: UserRoleItem;
   index?: number;
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
+  canPromoteOrgAdmin?: boolean;
+  currentUserId?: string;
+  currentTenantId?: string;
+  onPromoteOrgAdmin?: (item: UserRoleItem) => void;
 }
 
 export const UserRoleTableRow: React.FC<UserRoleTableRowProps> = ({
@@ -22,6 +64,10 @@ export const UserRoleTableRow: React.FC<UserRoleTableRowProps> = ({
   index,
   onEdit,
   onDelete,
+  canPromoteOrgAdmin = false,
+  currentUserId,
+  currentTenantId,
+  onPromoteOrgAdmin,
 }) => {
   const avatarInitials =
     item.userName
@@ -32,7 +78,38 @@ export const UserRoleTableRow: React.FC<UserRoleTableRowProps> = ({
       .substring(0, 2)
       .toUpperCase() || 'UR';
 
-  const isSuperAdminRole = item.roleCode === 'SUPER_ADMIN';
+  const showPromoteAction =
+    Boolean(onPromoteOrgAdmin) &&
+    canPromoteMemberToOrgAdmin(item, {
+      userId: currentUserId,
+      tenantId: currentTenantId,
+      isOrganizationOwner: canPromoteOrgAdmin,
+      isSuperAdmin: false,
+    });
+
+  const actions: TableActionItem[] = [
+    {
+      label: 'Edit Assignment',
+      icon: <Edit2 className="w-3.5 h-3.5" />,
+      onClick: () => onEdit(item.id),
+    },
+  ];
+
+  if (showPromoteAction && onPromoteOrgAdmin) {
+    actions.push({
+      label: 'Promote to Org Admin',
+      icon: <ShieldPlus className="w-3.5 h-3.5" />,
+      onClick: () => onPromoteOrgAdmin(item),
+    });
+  }
+
+  actions.push({
+    label: 'Revoke Role',
+    icon: <Trash2 className="w-3.5 h-3.5" />,
+    variant: 'danger',
+    divider: true,
+    onClick: () => onDelete(item.id),
+  });
 
   return (
     <tr className="border-b border-[#E5E7EB] dark:border-white/10 hover:bg-[#F8FAFC] dark:hover:bg-white/[0.03] transition-colors group">
@@ -93,20 +170,7 @@ export const UserRoleTableRow: React.FC<UserRoleTableRowProps> = ({
       {/* 6. Action 3-Dots Menu */}
       <td className="py-3 px-4 text-right">
         <TableActionMenu
-          actions={[
-            {
-              label: 'Edit Assignment',
-              icon: <Edit2 className="w-3.5 h-3.5" />,
-              onClick: () => onEdit(item.id),
-            },
-            {
-              label: 'Revoke Role',
-              icon: <Trash2 className="w-3.5 h-3.5" />,
-              variant: 'danger',
-              divider: true,
-              onClick: () => onDelete(item.id),
-            },
-          ]}
+          actions={actions}
           title="User Role Actions"
         />
       </td>

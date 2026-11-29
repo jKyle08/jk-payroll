@@ -55,10 +55,22 @@ describe('Supabase Performance Advisor Remediation & Security Verification Suite
         ('${USER_EMPLOYEE_B}', '${ORG_B}', '${DEPT_B}', 'Employee B', 'emp_b@paypulse.test', false, false, true);
 
       INSERT INTO public.roles (id, organization_id, code, name, role_type) VALUES
+        ('c0000000-0000-0000-0000-000000000001', '${ORG_A}', 'ORG_ADMIN', 'Organization Administrator', 'CUSTOM'),
         ('${ROLE_STAFF_A}', '${ORG_A}', 'STAFF', 'Staff Member', 'CUSTOM');
 
+      -- Seed initial owner via valid transaction-bound onboarding claim (U2-P0-02 compliant)
+      DO $$
+      BEGIN
+        INSERT INTO private.rpc_onboarding_owner_claims (txid, organization_id, owner_user_id, target_role_id, invitation_id, rpc_name)
+        VALUES (pg_catalog.pg_current_xact_id(), '${ORG_A}', '${USER_ORG_ADMIN_A}', 'c0000000-0000-0000-0000-000000000001', gen_random_uuid(), 'provision_organization_from_onboarding_invitation');
+        INSERT INTO public.organization_members (organization_id, user_id, is_active, is_owner, role_id)
+        VALUES ('${ORG_A}', '${USER_ORG_ADMIN_A}', true, true, 'c0000000-0000-0000-0000-000000000001');
+        INSERT INTO public.user_roles (organization_id, user_id, role_id)
+        VALUES ('${ORG_A}', '${USER_ORG_ADMIN_A}', 'c0000000-0000-0000-0000-000000000001');
+        DELETE FROM private.rpc_onboarding_owner_claims WHERE txid = pg_catalog.pg_current_xact_id();
+      END $$;
+
       INSERT INTO public.organization_members (organization_id, user_id, is_active, is_owner, role_id) VALUES
-        ('${ORG_A}', '${USER_ORG_ADMIN_A}', true, true, NULL),
         ('${ORG_A}', '${USER_EMPLOYEE_A}', true, false, '${ROLE_STAFF_A}'),
         ('${ORG_B}', '${USER_EMPLOYEE_B}', true, false, NULL);
 

@@ -21,3 +21,5 @@ export * from './components/DepartmentFormPage.js';
 export * from './components/DepartmentTable.js';
 export * from './components/DepartmentTableRow.js';
 export * from './components/DepartmentToolbar.js';
+export * from './components/DepartmentDetailsPanel.js';
+export * from './components/MoveDepartmentModal.js';

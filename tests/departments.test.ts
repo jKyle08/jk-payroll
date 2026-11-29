@@ -193,11 +193,11 @@ describe('Department Service CRUD Lifecycle & KPI Metrics', () => {
     expect(first.treePath).toBeDefined();
   });
 
-  it('executes full CRUD lifecycle on Department', () => {
+  it('executes full CRUD lifecycle on Department', async () => {
     const orgId = '00000000-0000-0000-0000-000000000001';
 
     // 1. Create
-    const created = departmentService.createDepartment({
+    const created = await departmentService.createDepartment({
       organizationId: orgId,
       code: 'PIO-DEV',
       name: 'Public Information Dev Division',
@@ -215,7 +215,7 @@ describe('Department Service CRUD Lifecycle & KPI Metrics', () => {
     expect(fetched?.name).toBe('Public Information Dev Division');
 
     // 3. Update
-    const updated = departmentService.updateDepartment(created.id, {
+    const updated = await departmentService.updateDepartment(created.id, {
       name: 'Public Information and Press Division',
       description: 'Updated operational description',
     });
@@ -224,7 +224,7 @@ describe('Department Service CRUD Lifecycle & KPI Metrics', () => {
     expect(updated.description).toBe('Updated operational description');
 
     // 4. Delete
-    const deleted = departmentService.deleteDepartment(created.id);
+    const deleted = await departmentService.deleteDepartment(created.id);
     expect(deleted).toBe(true);
 
     const fetchDeleted = departmentService.getDepartmentById(created.id);

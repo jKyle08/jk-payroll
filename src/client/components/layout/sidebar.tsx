@@ -21,6 +21,7 @@ import {
   Folder,
 } from 'lucide-react';
 import { PERMISSIONS } from '../../../shared/constants/permissions.js';
+import type { ModuleAvailabilityEntry } from '../../../features/system-state/types.js';
 import { AppSidebar, AppSidebarProps } from './AppSidebar.js';
 
 export type OperationalScope = 'Tenant' | 'EntireDepartment' | 'SubDepartment' | 'Self';
@@ -32,6 +33,10 @@ export interface NavItem {
   icon?: React.ComponentType<{ className?: string }>;
   requiredPermission?: string;
   moduleCode?: string;
+  /** Restrict item strictly to the Platform Super Admin. */
+  superAdminOnly?: boolean;
+  /** Exclude item from the Platform Super Admin (e.g. organization-scoped Admin Dashboard). */
+  excludeSuperAdmin?: boolean;
   badge?: string;
   badgeColor?: string;
   category?: string;
@@ -76,9 +81,20 @@ export const FLATTENED_NAV_SECTIONS: NavSection[] = [
     title: 'OVERVIEW',
     items: [
       {
-        id: 'dashboard',
-        label: 'Dashboard',
-        path: '/dashboard',
+        id: 'super-admin-dashboard',
+        label: 'Platform Overview',
+        path: '/super-admin/dashboard',
+        moduleCode: 'SuperAdminDashboard',
+        superAdminOnly: true,
+        icon: LayoutDashboard,
+      },
+      {
+        id: 'admin-dashboard',
+        label: 'Organization Overview',
+        path: '/admin/dashboard',
+        requiredPermission: PERMISSIONS.ADMIN_DASHBOARD.VIEW,
+        moduleCode: 'AdminDashboard',
+        excludeSuperAdmin: true,
         icon: LayoutDashboard,
       },
     ],
@@ -325,6 +341,72 @@ export const MULTI_LEVEL_NAV_GROUPS: NavCategoryGroup[] = [
 ];
 
 export const DEFAULT_NAV_ITEMS = FLATTENED_NAV_SECTIONS.flatMap((s) => s.items);
+
+export interface FilterNavOptions {
+  isSuper: boolean;
+  hasPermission: (key: string) => boolean;
+  allocatedModules?: string[];
+  /** When false, all organization-scoped modules are hidden (org has no modules). */
+  hasAllocatedModules?: boolean;
+  moduleStatuses?: Record<string, ModuleAvailabilityEntry>;
+  searchQuery?: string;
+}
+
+/**
+ * Pure navigation filter enforcing Super Admin / organization dashboard separation,
+ * organization module allocation, module maintenance/release indicators, and RBAC permissions.
+ */
+export function filterNavSections(
+  sections: NavSection[],
+  {
+    isSuper,
+    hasPermission,
+    allocatedModules,
+    hasAllocatedModules,
+    moduleStatuses,
+    searchQuery = '',
+  }: FilterNavOptions
+): NavSection[] {
+  const q = searchQuery.trim().toLowerCase();
+  return sections
+    .map((section) => {
+      const filteredItems = section.items
+        .filter((item) => {
+          if (item.superAdminOnly && !isSuper) return false;
+          if (item.excludeSuperAdmin && isSuper) return false;
+
+          if (!item.superAdminOnly && item.moduleCode) {
+            if (!isSuper && hasAllocatedModules === false) return false;
+            if (allocatedModules && allocatedModules.length > 0) {
+              const hasModule =
+                allocatedModules.includes(item.moduleCode) ||
+                ((item.moduleCode === 'Role' || item.moduleCode === 'UserRole') &&
+                  allocatedModules.includes('RolePermission'));
+              if (!hasModule) return false;
+            }
+          }
+
+          const hasPerm = isSuper || !item.requiredPermission || hasPermission(item.requiredPermission);
+          if (!hasPerm) return false;
+
+          if (!q) return true;
+          return item.label.toLowerCase().includes(q);
+        })
+        .map((item) => {
+          if (!item.moduleCode || !moduleStatuses) return item;
+          const modStatus = moduleStatuses[item.moduleCode]?.status;
+          if (modStatus === 'MAINTENANCE') {
+            return { ...item, badge: 'Maintenance' };
+          }
+          if (modStatus === 'UNDER_DEVELOPMENT') {
+            return { ...item, badge: 'Coming Soon' };
+          }
+          return item;
+        });
+      return { ...section, items: filteredItems };
+    })
+    .filter((section) => section.items.length > 0);
+}
 
 export const Sidebar: React.FC<SidebarProps> = (props) => {
   return <AppSidebar {...props} />;

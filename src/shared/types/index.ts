@@ -84,7 +84,7 @@ export interface Profile {
   updatedAt: Date;
 }
 
-export type ModuleCategory = 'Settings' | 'Transactions' | 'Reports' | 'Payroll' | 'Administration';
+export type ModuleCategory = 'Settings' | 'Transactions' | 'Reports' | 'Payroll' | 'Administration' | 'Platform';
 
 export interface Module {
   id: string;
@@ -264,6 +264,7 @@ export interface AuthUserContext {
   tenantId: string; // Backward compatibility alias
   departmentId: string | null;
   fullName: string;
+  isOrganizationOwner?: boolean;
   isOrganizationAdmin: boolean;
   isTenantAdmin: boolean; // Backward compatibility alias
   isSuperAdmin: boolean;

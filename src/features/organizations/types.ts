@@ -220,6 +220,13 @@ export const ORGANIZATION_MODULES: ModuleDefinition[] = [
     description: 'Multi-level approval workflows and calendar visibility',
     dependsOn: ['TypeOfLeave', 'Department'],
   },
+  {
+    code: 'AdminDashboard',
+    name: 'Admin Dashboard',
+    category: 'Add-On',
+    description: 'Organization overview: workforce, departments, payroll status, and activity',
+    dependsOn: ['Department', 'EmployeeProfile'],
+  },
 ];
 
 /**

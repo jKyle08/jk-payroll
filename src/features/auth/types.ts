@@ -20,10 +20,13 @@ export interface UserSessionData {
   email: string;
   fullName: string;
   tenantId: string;
+  /** Alias of tenantId (organization-based naming) */
+  organizationId?: string;
   tenantName: string;
   tenantCode: string;
   departmentId: string | null;
   departmentName: string;
+  isOrganizationOwner?: boolean;
   isTenantAdmin: boolean;
   isSuperAdmin: boolean;
   token: string;

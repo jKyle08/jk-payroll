@@ -141,10 +141,10 @@ export class DepartmentService {
     return this.enrichDepartment(dept);
   }
 
-  public createDepartment(
+  public async createDepartment(
     data: CreateDepartmentInput,
     actor?: { isSuperAdmin?: boolean; tenantId?: string; trustedActor?: any }
-  ): Department {
+  ): Promise<Department> {
     const orgId = data.organizationId || data.tenantId || actor?.tenantId;
     if (!orgId) {
       throw new Error('Organization ID is required');
@@ -166,8 +166,8 @@ export class DepartmentService {
     });
 
     const trustedActor = (actor as any)?.trustedActor ?? ((actor as any)?.actorType ? actor : undefined);
-    auditLogsService
-      .recordAuditLog({
+    try {
+      await auditLogsService.recordAuditLog({
         organizationId: orgId,
         actor: trustedActor as any,
         module: 'DEPARTMENTS',
@@ -176,17 +176,20 @@ export class DepartmentService {
         action: 'CREATE',
         oldValues: null,
         newValues: { ...created },
-      })
-      .catch(() => {});
+      });
+    } catch (auditError) {
+      db.deleteDepartment(created.id);
+      throw auditError;
+    }
 
     return created;
   }
 
-  public updateDepartment(
+  public async updateDepartment(
     id: string,
     data: UpdateDepartmentInput,
     actor?: { isSuperAdmin?: boolean; tenantId?: string; trustedActor?: any }
-  ): Department {
+  ): Promise<Department> {
     const existing = db.getDepartmentById(id);
     if (!existing) {
       throw new Error(`Department with ID '${id}' not found`);
@@ -199,9 +202,49 @@ export class DepartmentService {
       throw new Error('Access denied: cannot update department of another organization');
     }
 
+    // Validate hierarchy before audit & mutation (zero stale-state compensation needed)
+    if (data.parentDepartmentId) {
+      if (data.parentDepartmentId === id) {
+        throw new Error('Cyclic hierarchy detected: a department cannot be its own parent');
+      }
+      const parent = db.getDepartmentById(data.parentDepartmentId);
+      if (!parent) {
+        throw new Error(`Parent department '${data.parentDepartmentId}' not found`);
+      }
+      if (parent.treePath && existing.treePath && parent.treePath.startsWith(existing.treePath)) {
+        throw new Error('Cyclic hierarchy detected: cannot move department under its own descendant');
+      }
+    }
+
     const oldValues = { ...existing };
+    const nextOrgId = data.organizationId || existingOrgId;
+    const projectedNewValues = {
+      ...existing,
+      organizationId: nextOrgId,
+      parentDepartmentId: data.parentDepartmentId !== undefined ? data.parentDepartmentId : existing.parentDepartmentId,
+      code: data.code ?? existing.code,
+      name: data.name ?? existing.name,
+      description: data.description !== undefined ? data.description : existing.description,
+      headUserId: data.headUserId !== undefined ? data.headUserId : existing.headUserId,
+      isActive: data.isActive !== undefined ? data.isActive : existing.isActive,
+    };
+
+    // WP3-POST-01: Persist audit BEFORE in-memory mutation so audit failure leaves
+    // zero mutated state and can NEVER overwrite concurrent updates with stale oldValues.
+    const trustedActor = (actor as any)?.trustedActor ?? ((actor as any)?.actorType ? actor : undefined);
+    await auditLogsService.recordAuditLog({
+      organizationId: nextOrgId,
+      actor: trustedActor as any,
+      module: 'DEPARTMENTS',
+      entityType: 'departments',
+      entityId: id,
+      action: 'UPDATE',
+      oldValues,
+      newValues: projectedNewValues,
+    });
+
     const updated = db.updateDepartment(id, {
-      organizationId: data.organizationId || existingOrgId,
+      organizationId: nextOrgId,
       parentDepartmentId: data.parentDepartmentId,
       code: data.code,
       name: data.name,
@@ -210,27 +253,13 @@ export class DepartmentService {
       isActive: data.isActive,
     });
 
-    const trustedActor = (actor as any)?.trustedActor ?? ((actor as any)?.actorType ? actor : undefined);
-    auditLogsService
-      .recordAuditLog({
-        organizationId: updated.organizationId,
-        actor: trustedActor as any,
-        module: 'DEPARTMENTS',
-        entityType: 'departments',
-        entityId: updated.id,
-        action: 'UPDATE',
-        oldValues,
-        newValues: { ...updated },
-      })
-      .catch(() => {});
-
     return updated;
   }
 
-  public deleteDepartment(
+  public async deleteDepartment(
     id: string,
     actor?: { isSuperAdmin?: boolean; tenantId?: string; trustedActor?: any }
-  ): boolean {
+  ): Promise<boolean> {
     const existing = db.getDepartmentById(id);
     if (!existing) {
       return false;
@@ -243,26 +272,26 @@ export class DepartmentService {
       throw new Error('Access denied: cannot delete department of another organization');
     }
 
-    const oldValues = { ...existing };
-    const success = db.deleteDepartment(id);
-
-    if (success) {
-      const trustedActor = (actor as any)?.trustedActor ?? ((actor as any)?.actorType ? actor : undefined);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: existingOrgId,
-          actor: trustedActor as any,
-          module: 'DEPARTMENTS',
-          entityType: 'departments',
-          entityId: id,
-          action: 'DELETE',
-          oldValues,
-          newValues: null,
-        })
-        .catch(() => {});
+    // Validate ON DELETE RESTRICT before audit & deletion
+    const hasChildren = Array.from(db.departments.values()).some((d) => d.parentDepartmentId === id);
+    if (hasChildren) {
+      throw new Error('Cannot delete department with active sub-departments (ON DELETE RESTRICT)');
     }
 
-    return success;
+    const oldValues = { ...existing };
+    const trustedActor = (actor as any)?.trustedActor ?? ((actor as any)?.actorType ? actor : undefined);
+    await auditLogsService.recordAuditLog({
+      organizationId: existingOrgId,
+      actor: trustedActor as any,
+      module: 'DEPARTMENTS',
+      entityType: 'departments',
+      entityId: id,
+      action: 'DELETE',
+      oldValues,
+      newValues: null,
+    });
+
+    return db.deleteDepartment(id);
   }
 
   public getDepartmentsByTenant(tenantId: string): Department[] {

@@ -51,21 +51,21 @@ export const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({
   // Role & permission evaluation
   const isSuperAdmin = Boolean(
     user?.isSuperAdmin ||
-      (user as any)?.role === 'SUPER_ADMIN' ||
-      (user as any)?.role === 'SuperAdmin'
+    (user as any)?.role === 'SUPER_ADMIN' ||
+    (user as any)?.role === 'SuperAdmin'
   );
   const isTenantAdmin = Boolean(
     user?.isTenantAdmin ||
-      (user as any)?.role === 'ORG_ADMIN' ||
-      (user as any)?.role === 'TENANT_ADMIN' ||
-      (user as any)?.role === 'Admin'
+    (user as any)?.role === 'ORG_ADMIN' ||
+    (user as any)?.role === 'TENANT_ADMIN' ||
+    (user as any)?.role === 'Admin'
   );
   const hasOrgEditPermission = Boolean(
     user?.effectivePermissions?.includes('Organization.Edit') ||
-      user?.effectivePermissions?.includes('Tenant.Edit') ||
-      user?.effectivePermissions?.includes('Organization.Settings.Update') ||
-      user?.effectivePermissions?.includes('*') ||
-      (user as any)?.permissions?.includes('Organization.Edit')
+    user?.effectivePermissions?.includes('Tenant.Edit') ||
+    user?.effectivePermissions?.includes('Organization.Settings.Update') ||
+    user?.effectivePermissions?.includes('*') ||
+    (user as any)?.permissions?.includes('Organization.Edit')
   );
 
   const canEditAny = isSuperAdmin;
@@ -129,7 +129,7 @@ export const OrganizationFormPage: React.FC<OrganizationFormPageProps> = ({
         </button>
         <span className="text-xs text-[#E5E7EB] dark:text-white/20">/</span>
         <span className="text-xs font-semibold text-[#111827] dark:text-[#CBD5E1]">
-          {isEditMode ? 'Edit Organization Settings' : 'New Workspace Onboarding'}
+          {isEditMode ? 'Edit Organization' : 'New Organization'}
         </span>
       </div>
 

@@ -76,7 +76,7 @@ export const OrganizationCardGrid: React.FC<OrganizationCardGridProps> = ({
             leftIcon={<Plus className="w-3.5 h-3.5" />}
             className="mt-4"
           >
-            Provision First Organization
+            New Organization
           </Button>
         )}
       </div>

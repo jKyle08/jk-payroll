@@ -94,7 +94,7 @@ export const UserRoleToolbar: React.FC<UserRoleToolbarProps> = ({
   }, [filters]);
 
   const hasActiveDropdownFilters =
-    filters.tenantId !== 'All' ||
+    (isSuperAdmin && filters.tenantId !== 'All') ||
     filters.roleId !== 'All' ||
     filters.status !== 'All';
 
@@ -159,7 +159,7 @@ export const UserRoleToolbar: React.FC<UserRoleToolbarProps> = ({
       label: `Search: "${filters.search.trim()}"`,
     });
   }
-  if (filters.tenantId !== 'All') {
+  if (isSuperAdmin && filters.tenantId !== 'All') {
     const orgLabel =
       TENANT_OPTIONS.find((t) => t.value === filters.tenantId)?.label ||
       filters.tenantId;
@@ -273,7 +273,7 @@ export const UserRoleToolbar: React.FC<UserRoleToolbarProps> = ({
               onClick={onAddRole}
               leftIcon={<Plus className="w-3.5 h-3.5" />}
             >
-              Add Role
+              New Role
             </Button>
           )}
 
@@ -358,7 +358,7 @@ export const UserRoleToolbar: React.FC<UserRoleToolbarProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className={`grid grid-cols-1 ${isSuperAdmin ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-3`}>
             {/* 1. Organization Filter (searchable, updates draft state only) */}
             {isSuperAdmin && (
               <div>

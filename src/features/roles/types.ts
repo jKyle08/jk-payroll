@@ -78,9 +78,24 @@ export interface UserRoleItem {
   roleName: string;
   roleCode: string;
   roleDescription?: string;
+  isOwner?: boolean;
+  isSuperAdmin?: boolean;
   isActive: boolean;
   assignedAt: string;
   updatedAt?: string;
+}
+
+export interface PromoteOrganizationAdminInput {
+  targetUserId: string;
+  roleId?: string;
+}
+
+export interface PromoteOrganizationAdminResult {
+  success: boolean;
+  changed: boolean;
+  userId: string;
+  roleId: string;
+  organizationId: string;
 }
 
 export interface CreateUserRoleInput {

@@ -246,6 +246,18 @@ export const MESSAGE_CATALOG = {
     description: 'An onboarding invitation link was generated for {{email}}.',
     duration: 4000,
   },
+  'users.org_admin_promoted': {
+    type: 'success',
+    title: 'Organization Admin promoted',
+    description: '{{name}} has been promoted to Organization Admin.',
+    duration: 4500,
+  },
+  'users.org_admin_already_assigned': {
+    type: 'info',
+    title: 'Already Organization Admin',
+    description: '{{name}} already holds the Organization Admin role.',
+    duration: 4000,
+  },
 
   // ============================================================================
   // 5. EMPLOYEES & DEPARTMENTS DOMAIN

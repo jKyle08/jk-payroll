@@ -3,6 +3,8 @@
 // File: scripts/seed-live-supabase.ts
 // ==============================================================================
 
+import { ENV } from '../src/server/config/env.js';
+import { assertSafeSeedTarget } from '../src/server/config/seed-guard.js';
 import { getSupabaseClient, getSupabaseAnonClient } from '../src/server/db/supabase.js';
 
 interface UserToSeed {
@@ -24,7 +26,10 @@ const APEX_DEPT_ID = 'd0000000-0000-0000-0000-000000000001';
 const APEX_ORG_ADMIN_ROLE_ID = 'f0000000-0000-0000-0000-000000000004';
 
 async function seed() {
-  console.log('🚀 Connecting to Supabase live instance...');
+  const verifiedTarget = assertSafeSeedTarget(ENV);
+  console.log(
+    `🚀 Verified safe seed target: PAYPULSE_ENV=${verifiedTarget.paypulseEnv} | SUPABASE_REF=${verifiedTarget.projectRef}`
+  );
   const client = getSupabaseClient();
   const anonClient = getSupabaseAnonClient();
 

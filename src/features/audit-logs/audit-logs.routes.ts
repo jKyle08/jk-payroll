@@ -13,10 +13,31 @@ export const auditLogsRoutes = Router();
 auditLogsRoutes.use(authMiddleware);
 
 /**
- * Authorization guard: Strictly restricts audit log inspection to:
- * 1. Active Super Administrators
- * 2. Active Organization Administrators
- * 3. Accounts granted explicit 'AuditLogs.View' permission
+ * PO-DEC-06 Authorization predicate: Strictly restricts audit log inspection to:
+ * 1. Active Platform Super Administrators (platform-wide)
+ * 2. Verified active Organization Owners (organization-scoped)
+ * 3. Accounts granted explicit 'AuditLogs.View' permission (organization-scoped)
+ *
+ * Coarse isOrganizationAdmin / isTenantAdmin flags are NOT sufficient.
+ */
+export function isAuthorizedForAuditLogs(req: Request): boolean {
+  const user = req.user;
+  if (!user || user.isActive === false) {
+    return false;
+  }
+
+  if (user.isSuperAdmin === true || user.isOrganizationOwner === true) {
+    return true;
+  }
+
+  return Boolean(
+    req.permissionSet?.has('AuditLogs.View') ||
+    req.effectivePermissions?.includes('AuditLogs.View')
+  );
+}
+
+/**
+ * Authorization guard enforcing PO-DEC-06 on all audit log endpoints.
  */
 export const requireAuditLogAuthorization = (
   req: Request,
@@ -34,15 +55,7 @@ export const requireAuditLogAuthorization = (
     return;
   }
 
-  if (user.isSuperAdmin || user.isOrganizationAdmin || user.isTenantAdmin) {
-    return next();
-  }
-
-  const hasAuditPermission =
-    req.permissionSet?.has('AuditLogs.View') ||
-    req.effectivePermissions?.includes('AuditLogs.View');
-
-  if (hasAuditPermission) {
+  if (isAuthorizedForAuditLogs(req)) {
     return next();
   }
 
