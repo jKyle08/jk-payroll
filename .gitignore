@@ -1,8 +1,13 @@
 node_modules/
 dist/
+test-results/
 .env
 .env.*
 !.env.example
 .temp/
 supabase/.temp/
+supabase/signing_keys.json
+*.pem
+*.key
+*.pw
 *.log

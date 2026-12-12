@@ -1,8 +1,9 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import dotenv from 'dotenv';
 
-export type PaypulseEnvironment = 'development' | 'main' | 'test';
+export type PaypulseEnvironment = 'development' | 'main' | 'test' | 'staging' | 'production';
 export type NodeEnvironment = 'production' | 'development' | 'test';
 
 export type KeyVerificationStatus =
@@ -64,6 +65,13 @@ export const SUPPORTED_PAYPULSE_ENVS: readonly PaypulseEnvironment[] = [
   'development',
   'main',
   'test',
+  'staging',
+  'production',
+] as const;
+
+export const DEPLOYED_PAYPULSE_ENVS: readonly PaypulseEnvironment[] = [
+  'staging',
+  'production',
 ] as const;
 
 export const ENV_FILE_MAP: Readonly<Record<'development' | 'main', string>> = {
@@ -83,6 +91,76 @@ export const EXPECTED_PROJECT_REF_BY_ENV: Readonly<Record<'development' | 'main'
 
 const PROJECT_REF_PATTERN = /^[a-z0-9][a-z0-9-]{2,62}$/;
 
+/**
+ * R2-05: Strict fail-fast validation of `ALLOWED_ORIGINS` for production environments.
+ * Rejects missing, empty, malformed, non-HTTPS, credentialed, or path/query/fragment entries.
+ * Returns normalized lowercase canonical origins (e.g. `https://app.example.com`).
+ */
+export function validateProductionAllowedOrigins(rawOrigins: string | undefined): string[] {
+  if (typeof rawOrigins !== 'string' || rawOrigins.trim().length === 0) {
+    throw new Error(
+      'Production Configuration Error: ALLOWED_ORIGINS must be configured in production.'
+    );
+  }
+
+  const rawEntries = rawOrigins
+    .split(',')
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+  if (rawEntries.length === 0) {
+    throw new Error(
+      'Production Configuration Error: ALLOWED_ORIGINS must be configured in production.'
+    );
+  }
+
+  const normalized: string[] = [];
+  const seen = new Set<string>();
+
+  for (const entry of rawEntries) {
+    let parsed: URL;
+    try {
+      parsed = new URL(entry);
+    } catch {
+      throw new Error(
+        `Production Configuration Error: ALLOWED_ORIGINS contains a malformed origin "${entry}". Expected an HTTPS origin such as https://app.example.com.`
+      );
+    }
+
+    if (parsed.protocol !== 'https:') {
+      throw new Error(
+        `Production Configuration Error: ALLOWED_ORIGINS entry "${entry}" must use HTTPS in production.`
+      );
+    }
+
+    if (parsed.username || parsed.password) {
+      throw new Error(
+        `Production Configuration Error: ALLOWED_ORIGINS entry "${entry}" must not contain embedded credentials.`
+      );
+    }
+
+    if (parsed.pathname !== '/' || parsed.search || parsed.hash) {
+      throw new Error(
+        `Production Configuration Error: ALLOWED_ORIGINS entry "${entry}" must be an origin only without path, query string, or fragment.`
+      );
+    }
+
+    if (parsed.origin.toLowerCase() !== entry.toLowerCase()) {
+      throw new Error(
+        `Production Configuration Error: ALLOWED_ORIGINS entry "${entry}" must be a canonical origin without trailing slash.`
+      );
+    }
+
+    const canonical = parsed.origin.toLowerCase();
+    if (!seen.has(canonical)) {
+      seen.add(canonical);
+      normalized.push(canonical);
+    }
+  }
+
+  return normalized;
+}
+
 const PLACEHOLDER_PATTERNS = [
   /placeholder/i,
   /^your[-_]/i,
@@ -90,6 +168,7 @@ const PLACEHOLDER_PATTERNS = [
   /^changeme$/i,
   /^example$/i,
   /^todo$/i,
+  /^paypulse-statutory-encryption-key-fallback$/i,
   /<[^>]+>/,
 ];
 
@@ -98,6 +177,116 @@ function isBlankOrPlaceholder(value: string | undefined): boolean {
   const trimmed = value.trim();
   if (!trimmed) return true;
   return PLACEHOLDER_PATTERNS.some((pattern) => pattern.test(trimmed));
+}
+
+/**
+ * P5.6B-08: Strict TCP port validation (integer 1..65535).
+ * Defaults to 3000 when PORT is unset or blank; rejects NaN, non-integers, and out-of-range values.
+ */
+export function validatePort(rawPort: string | undefined): number {
+  if (rawPort === undefined || rawPort.trim() === '') {
+    return 3000;
+  }
+  const trimmed = rawPort.trim();
+  if (!/^\d+$/.test(trimmed)) {
+    throw new Error(
+      `Configuration Error: Invalid PORT "${trimmed}". Expected an integer between 1 and 65535.`
+    );
+  }
+  const parsed = Number(trimmed);
+  if (!Number.isSafeInteger(parsed) || parsed < 1 || parsed > 65535) {
+    throw new Error(
+      `Configuration Error: Invalid PORT "${trimmed}". Expected an integer between 1 and 65535.`
+    );
+  }
+  return parsed;
+}
+
+/**
+ * P5.6B-01: Cryptographically verifies whether a candidate local JWT_SECRET is actually
+ * the HS256 signing secret of a legacy JWT-formatted Supabase API key (anon or service_role).
+ *
+ * Uses constant-time comparison and never logs or returns any secret material.
+ */
+export function isJwtSecretSigningSupabaseKey(
+  jwtSecret: string | undefined,
+  supabaseKey: string | undefined
+): boolean {
+  const secret = (jwtSecret || '').trim();
+  const token = (supabaseKey || '').trim();
+  if (!secret || !token) return false;
+
+  const parts = token.split('.');
+  if (parts.length !== 3) return false;
+
+  const [headerB64, payloadB64, signatureB64] = parts;
+  if (!headerB64 || !payloadB64 || !signatureB64) return false;
+
+  try {
+    const headerPadded = headerB64
+      .replace(/-/g, '+')
+      .replace(/_/g, '/')
+      .padEnd(headerB64.length + ((4 - (headerB64.length % 4)) % 4), '=');
+    const header = JSON.parse(Buffer.from(headerPadded, 'base64').toString('utf8'));
+    if (!header || header.alg !== 'HS256') {
+      return false;
+    }
+
+    const expectedSig = crypto
+      .createHmac('sha256', secret)
+      .update(`${headerB64}.${payloadB64}`)
+      .digest('base64url');
+
+    const a = Buffer.from(expectedSig, 'utf8');
+    const b = Buffer.from(signatureB64, 'utf8');
+    return a.length === b.length && crypto.timingSafeEqual(a, b);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * P5.6B-01: Fails closed if a local JWT_SECRET reuses a hosted Supabase project's HS256
+ * JWT signing secret. Never includes secret material in thrown error messages.
+ */
+export function assertJwtSecretNotSupabaseSigningKey(
+  jwtSecret: string | undefined,
+  supabaseKeys: ReadonlyArray<string | undefined>
+): void {
+  const secret = (jwtSecret || '').trim();
+  if (!secret) return;
+
+  for (const key of supabaseKeys) {
+    if (isJwtSecretSigningSupabaseKey(secret, key)) {
+      throw new Error(
+        'Security Violation: JWT_SECRET must be a dedicated local signing secret and must not reuse a hosted Supabase project JWT signing secret.'
+      );
+    }
+  }
+}
+
+/**
+ * P5.6B-04: Canonical validation for STATUTORY_ENCRYPTION_KEY (AES-256-GCM master key).
+ * Enforces minimum 32 characters, rejects placeholders, rejects reuse of JWT_SECRET,
+ * and never includes any key material in thrown error messages.
+ */
+export function validateStatutoryEncryptionKey(
+  rawKey: string | undefined,
+  jwtSecret?: string
+): string {
+  const trimmed = (rawKey || '').trim();
+  if (isBlankOrPlaceholder(trimmed) || trimmed.length < 32) {
+    throw new Error(
+      'Configuration Error: STATUTORY_ENCRYPTION_KEY must be configured with a dedicated secret of at least 32 characters.'
+    );
+  }
+  const trimmedJwt = (jwtSecret || '').trim();
+  if (trimmedJwt && trimmed === trimmedJwt) {
+    throw new Error(
+      'Configuration Error: STATUTORY_ENCRYPTION_KEY must be independent from JWT_SECRET.'
+    );
+  }
+  return trimmed;
 }
 
 /**
@@ -316,13 +505,29 @@ export function loadEnvironment(options: LoadEnvironmentOptions = {}): Environme
 
   // 2. Explicit PAYPULSE_ENV validation
   if (rawPaypulseEnv) {
-    if (rawPaypulseEnv !== 'development' && rawPaypulseEnv !== 'main') {
+    if (!(SUPPORTED_PAYPULSE_ENVS as readonly string[]).includes(rawPaypulseEnv)) {
       throw new Error(
-        `Configuration Error: Unsupported PAYPULSE_ENV="${rawPaypulseEnv}". Supported values are: development, main, test.`
+        `Configuration Error: Unsupported PAYPULSE_ENV="${rawPaypulseEnv}". Supported values are: development, main, test, staging, production.`
       );
     }
 
-    const envFileName = ENV_FILE_MAP[rawPaypulseEnv];
+    // 2a. Deployed environments (staging | production) strictly require platform-injected configuration
+    //     and NEVER load local .env* files.
+    if (rawPaypulseEnv === 'staging' || rawPaypulseEnv === 'production') {
+      if (!hasCompletePlatformSupabaseEnv(targetEnv)) {
+        throw new Error(
+          `Production Configuration Error: PAYPULSE_ENV=${rawPaypulseEnv} requires complete platform-injected Supabase credentials (SUPABASE_URL, SUPABASE_ANON_KEY, SUPABASE_SERVICE_ROLE_KEY). Local .env files are never loaded in ${rawPaypulseEnv}.`
+        );
+      }
+
+      return validateEnv(targetEnv, {
+        strict: options.strict ?? true,
+        requireStatutoryEncryptionKey: true,
+        configSource: `platform-injected (${rawPaypulseEnv})`,
+      });
+    }
+
+    const envFileName = ENV_FILE_MAP[rawPaypulseEnv as 'development' | 'main'];
     const envFilePath = path.resolve(cwd, envFileName);
     const fileExists = fs.existsSync(envFilePath);
 
@@ -388,7 +593,7 @@ export function validateEnv(
     !(SUPPORTED_PAYPULSE_ENVS as readonly string[]).includes(rawPaypulseEnv)
   ) {
     throw new Error(
-      `Configuration Error: Unsupported PAYPULSE_ENV="${rawPaypulseEnv}". Supported values are: development, main, test.`
+      `Configuration Error: Unsupported PAYPULSE_ENV="${rawPaypulseEnv}". Supported values are: development, main, test, staging, production.`
     );
   }
 
@@ -398,14 +603,29 @@ export function validateEnv(
       ? 'test'
       : 'platform';
 
+  const isDeployedPaypulseEnv = paypulseEnv === 'staging' || paypulseEnv === 'production';
+
+  // P5.6B-05: Prevent silent contradictions between PAYPULSE_ENV and NODE_ENV
+  if (isDeployedPaypulseEnv && nodeEnv !== 'production') {
+    throw new Error(
+      `Configuration Error: PAYPULSE_ENV="${paypulseEnv}" requires NODE_ENV="production" (got NODE_ENV="${nodeEnv}").`
+    );
+  }
+  if ((paypulseEnv === 'development' || paypulseEnv === 'test') && nodeEnv === 'production') {
+    throw new Error(
+      `Configuration Error: PAYPULSE_ENV="${paypulseEnv}" cannot be combined with NODE_ENV="production".`
+    );
+  }
+
   const strictSupabaseRequired = Boolean(
     options.strict ||
       paypulseEnv === 'development' ||
       paypulseEnv === 'main' ||
+      isDeployedPaypulseEnv ||
       nodeEnv === 'production'
   );
 
-  const port = parseInt(rawEnv.PORT || '3000', 10);
+  const port = validatePort(rawEnv.PORT);
   const jwtIssuer = rawEnv.JWT_ISSUER || 'jk-payroll';
   const jwtAudience = rawEnv.JWT_AUDIENCE || 'jk-payroll-api';
 
@@ -415,7 +635,7 @@ export function validateEnv(
   const statutoryEncryptionKey = (rawEnv.STATUTORY_ENCRYPTION_KEY || '').trim();
 
   const rawOrigins = rawEnv.ALLOWED_ORIGINS ?? '';
-  const allowedOrigins = rawOrigins
+  let allowedOrigins = rawOrigins
     .split(',')
     .map((o) => o.trim())
     .filter(Boolean);
@@ -440,11 +660,8 @@ export function validateEnv(
       );
     }
 
-    if (allowedOrigins.length === 0 && rawEnv.ALLOWED_ORIGINS !== undefined) {
-      throw new Error(
-        'Production Configuration Error: ALLOWED_ORIGINS must be configured in production.'
-      );
-    }
+    // R2-05: Production strictly requires valid, HTTPS-only canonical ALLOWED_ORIGINS
+    allowedOrigins = validateProductionAllowedOrigins(rawEnv.ALLOWED_ORIGINS);
   }
 
   // 2. Strict Supabase URL, Expected Project-Reference Mapping & Key Consistency Validation
@@ -464,8 +681,8 @@ export function validateEnv(
           `Configuration Error: SUPABASE_URL project reference "${supabaseProjectRef}" is not allowed for PAYPULSE_ENV=${paypulseEnv}. Expected "${expectedRef}".`
         );
       }
-    } else if (paypulseEnv === 'platform' && options.strict) {
-      // 2b. Platform-injected strict mode requires an explicit EXPECTED_SUPABASE_PROJECT_REF
+    } else if (isDeployedPaypulseEnv || (paypulseEnv === 'platform' && options.strict)) {
+      // 2b. Deployed (staging | production) and platform-injected strict modes require an explicit EXPECTED_SUPABASE_PROJECT_REF
       const platformExpectedRef = (rawEnv.EXPECTED_SUPABASE_PROJECT_REF || '').trim().toLowerCase();
       if (
         !platformExpectedRef ||
@@ -537,18 +754,19 @@ export function validateEnv(
     );
   }
 
-  // 4. Optional strict Statutory Encryption Key check (enforced when explicitly requested)
-  if (options.requireStatutoryEncryptionKey) {
-    if (isBlankOrPlaceholder(statutoryEncryptionKey) || statutoryEncryptionKey.length < 32) {
-      throw new Error(
-        'Configuration Error: STATUTORY_ENCRYPTION_KEY must be configured with a dedicated secret of at least 32 characters.'
-      );
-    }
-    if (jwtSecret && statutoryEncryptionKey === jwtSecret) {
-      throw new Error(
-        'Configuration Error: STATUTORY_ENCRYPTION_KEY must be independent from JWT_SECRET.'
-      );
-    }
+  // P5.6B-01: Reject reusing a hosted Supabase project's HS256 JWT signing secret as local JWT_SECRET
+  if (allowLocalJwt && jwtSecret) {
+    assertJwtSecretNotSupabaseSigningKey(jwtSecret, [supabaseAnonKey, supabaseServiceRoleKey]);
+  }
+
+  // 4. P5.6B-04: Statutory Encryption Key enforcement
+  //    - Mandatory in production, staging, and whenever explicitly requested.
+  //    - If supplied in any other mode (e.g. development/main/test), validate format & independence.
+  const mustRequireStatutoryKey = Boolean(
+    options.requireStatutoryEncryptionKey || nodeEnv === 'production' || isDeployedPaypulseEnv
+  );
+  if (mustRequireStatutoryKey || statutoryEncryptionKey.length > 0) {
+    validateStatutoryEncryptionKey(statutoryEncryptionKey, jwtSecret);
   }
 
   return {
@@ -570,6 +788,26 @@ export function validateEnv(
     TRUST_PROXY: trustProxy,
     CONFIG_SOURCE: options.configSource ?? 'process.env',
   };
+}
+
+/**
+ * P5.6B-04: Server bootstrap readiness guard invoked before opening the HTTP listener
+ * in non-test runtimes (development, main, staging, production).
+ * Guarantees STATUTORY_ENCRYPTION_KEY is present and valid before protected functionality starts.
+ */
+export function assertStartupSecurityReadiness(config: EnvironmentConfig): void {
+  validateStatutoryEncryptionKey(config.STATUTORY_ENCRYPTION_KEY, config.JWT_SECRET);
+  if (config.ALLOW_LOCAL_JWT) {
+    if (isBlankOrPlaceholder(config.JWT_SECRET)) {
+      throw new Error(
+        'Configuration Error: JWT_SECRET must be explicitly provided when ALLOW_LOCAL_JWT is enabled.'
+      );
+    }
+    assertJwtSecretNotSupabaseSigningKey(config.JWT_SECRET, [
+      config.SUPABASE_ANON_KEY,
+      config.SUPABASE_SERVICE_ROLE_KEY,
+    ]);
+  }
 }
 
 /**

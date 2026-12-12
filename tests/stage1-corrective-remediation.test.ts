@@ -436,6 +436,7 @@ describe('Stage 1 Corrective Remediation — F-01, F-03, F-04 Offline Verificati
           SUPABASE_SERVICE_ROLE_KEY: UNEXPECTED_SERVICE_JWT,
           EXPECTED_SUPABASE_PROJECT_REF: UNEXPECTED_REF,
           ALLOWED_ORIGINS: 'https://app.example.com',
+          STATUTORY_ENCRYPTION_KEY: 'synthetic-stage1-corrective-statutory-key-32-chars',
         },
       });
       expect(ok.SUPABASE_PROJECT_REF).toBe(UNEXPECTED_REF);

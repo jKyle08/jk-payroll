@@ -312,6 +312,7 @@ describe('Stage 1 — Environment Isolation, Secret Protection & Encryption Hard
       SUPABASE_SERVICE_ROLE_KEY: DEV_SERVICE,
       EXPECTED_SUPABASE_PROJECT_REF: DEV_REF,
       ALLOWED_ORIGINS: 'https://payroll.example.com',
+      STATUTORY_ENCRYPTION_KEY: SYNTH_ENC_KEY,
     };
 
     const config = loadEnvironment({ cwd: tempDir, rawEnv: platformEnv });

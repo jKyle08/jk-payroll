@@ -17,14 +17,16 @@
 import { spawn } from 'node:child_process';
 import fs from 'node:fs';
 import crypto from 'node:crypto';
+import os from 'node:os';
+import path from 'node:path';
 
-const PG_BIN = process.env.PG17_BIN || 'C:\\Users\\HP_06\\.local\\pgsql-17\\pgsql\\bin';
-const PSQL = `${PG_BIN}\\psql.exe`;
+const PG_BIN = process.env.PG17_BIN || path.join(os.homedir(), '.local', 'pgsql-17', 'pgsql', 'bin');
+const PSQL = path.join(PG_BIN, 'psql.exe');
 const PGHOST = process.env.PGHOST || '127.0.0.1';
 const PGPORT = process.env.PGPORT || '54329';
 const PGDATABASE = process.env.PGDATABASE || 'paypulse_local_validation';
 const PGUSER = process.env.PGUSER || 'postgres';
-const PW_FILE = process.env.PG17_PWFILE || 'C:\\Users\\HP_06\\.local\\pgsql-17-local.pw';
+const PW_FILE = process.env.PG17_PWFILE || path.join(os.homedir(), '.local', 'pgsql-17-local.pw');
 
 if (!['127.0.0.1', 'localhost'].includes(PGHOST) || PGDATABASE !== 'paypulse_local_validation') {
   console.error(`SAFETY ABORT: Refusing to run against host=${PGHOST}, db=${PGDATABASE}`);

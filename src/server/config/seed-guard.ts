@@ -14,6 +14,60 @@ export interface SeedTargetGuardResult {
   verifiedBy: string;
 }
 
+export interface SeedCredentials {
+  superAdminPassword: string;
+  orgAdminPassword: string;
+}
+
+const MIN_SEED_PASSWORD_LENGTH = 12;
+const DISALLOWED_SEED_PASSWORD_PATTERNS = [
+  /placeholder/i,
+  /^your[-_]/i,
+  /^replace[-_]/i,
+  /^changeme$/i,
+  /^SuperAdmin\d{4}!$/,
+  /^ApexAdmin\d{4}!$/,
+];
+
+function validateSeedPassword(varName: string, rawValue: string | undefined): string {
+  const trimmed = (rawValue || '').trim();
+  if (!trimmed) {
+    throw new Error(
+      `Seed Safety Guard: Missing required ${varName}. Provide a strong local-only password (minimum ${MIN_SEED_PASSWORD_LENGTH} characters) via environment variable.`
+    );
+  }
+  if (trimmed.length < MIN_SEED_PASSWORD_LENGTH) {
+    throw new Error(
+      `Seed Safety Guard: ${varName} must be at least ${MIN_SEED_PASSWORD_LENGTH} characters long.`
+    );
+  }
+  if (DISALLOWED_SEED_PASSWORD_PATTERNS.some((pattern) => pattern.test(trimmed))) {
+    throw new Error(
+      `Seed Safety Guard: ${varName} cannot use a placeholder or retired legacy demo password.`
+    );
+  }
+  return trimmed;
+}
+
+/**
+ * P5.6B-06: Resolves seed account passwords strictly from environment variables.
+ * Never embeds hardcoded passwords in source and never prints credential values in error messages.
+ */
+export function resolveSeedCredentials(
+  rawEnv: NodeJS.ProcessEnv = process.env
+): SeedCredentials {
+  return {
+    superAdminPassword: validateSeedPassword(
+      'SEED_SUPERADMIN_PASSWORD',
+      rawEnv.SEED_SUPERADMIN_PASSWORD
+    ),
+    orgAdminPassword: validateSeedPassword(
+      'SEED_ORG_ADMIN_PASSWORD',
+      rawEnv.SEED_ORG_ADMIN_PASSWORD
+    ),
+  };
+}
+
 /**
  * Validates that a live seed execution is strictly targeting an explicitly confirmed
  * development Supabase project, and never the main/shared or production environment.
