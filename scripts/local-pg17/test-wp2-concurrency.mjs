@@ -21,15 +21,16 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-const PG_BIN = process.env.PG17_BIN || path.join(os.homedir(), '.local', 'pgsql-17', 'pgsql', 'bin');
-const PSQL = path.join(PG_BIN, 'psql.exe');
+const IS_WIN = process.platform === 'win32';
+const PG_BIN = process.env.PG17_BIN || (IS_WIN ? path.join(os.homedir(), '.local', 'pgsql-17', 'pgsql', 'bin') : '');
+const PSQL = PG_BIN ? path.join(PG_BIN, IS_WIN ? 'psql.exe' : 'psql') : 'psql';
 const PGHOST = process.env.PGHOST || '127.0.0.1';
 const PGPORT = process.env.PGPORT || '54329';
 const PGDATABASE = process.env.PGDATABASE || 'paypulse_local_validation';
 const PGUSER = process.env.PGUSER || 'postgres';
 const PW_FILE = process.env.PG17_PWFILE || path.join(os.homedir(), '.local', 'pgsql-17-local.pw');
 
-if (!['127.0.0.1', 'localhost'].includes(PGHOST) || PGDATABASE !== 'paypulse_local_validation') {
+if (!['127.0.0.1', 'localhost'].includes(PGHOST) || !['paypulse_local_validation', 'paypulse_ci_validation'].includes(PGDATABASE)) {
   console.error(`SAFETY ABORT: Refusing to run against host=${PGHOST}, db=${PGDATABASE}`);
   process.exit(2);
 }
@@ -80,6 +81,7 @@ async function main() {
   const U_M8 = 'c3000000-0000-0000-0000-000000000009'; // Race 7 (actor SuperAdmin change)
   const U_M9 = 'c3000000-0000-0000-0000-00000000000a'; // Race 8 (org suspension)
   const U_M10 = 'c3000000-0000-0000-0000-00000000000b'; // Race 9 (role & dept deactivation)
+  const U_M11 = 'c3000000-0000-0000-0000-00000000000c'; // Race 3B (concurrent deactivation x2)
 
   const R_ORG_ADMIN = 'c4000000-0000-0000-0000-000000000001';
   const R_EMP = 'c4000000-0000-0000-0000-000000000002';
@@ -97,7 +99,8 @@ async function main() {
       ('${U_M7}', 'wp2-m7@pg17.test'),
       ('${U_M8}', 'wp2-m8@pg17.test'),
       ('${U_M9}', 'wp2-m9@pg17.test'),
-      ('${U_M10}', 'wp2-m10@pg17.test')
+      ('${U_M10}', 'wp2-m10@pg17.test'),
+      ('${U_M11}', 'wp2-m11@pg17.test')
     ON CONFLICT (id) DO NOTHING;
 
     INSERT INTO public.organizations (id, code, slug, name, status, start_date)
@@ -121,7 +124,8 @@ async function main() {
       ('${U_M7}', '${ORG}', '${DEPT_1}', 'Member 7', 'wp2-m7@pg17.test', false, false, true),
       ('${U_M8}', '${ORG}', '${DEPT_1}', 'Member 8', 'wp2-m8@pg17.test', false, false, true),
       ('${U_M9}', '${ORG}', '${DEPT_1}', 'Member 9', 'wp2-m9@pg17.test', false, false, true),
-      ('${U_M10}', '${ORG}', '${DEPT_3}', 'Member 10', 'wp2-m10@pg17.test', false, false, true)
+      ('${U_M10}', '${ORG}', '${DEPT_3}', 'Member 10', 'wp2-m10@pg17.test', false, false, true),
+      ('${U_M11}', '${ORG}', '${DEPT_1}', 'Member 11', 'wp2-m11@pg17.test', false, false, true)
     ON CONFLICT (id) DO UPDATE SET is_active = true, is_super_admin = false;
 
     INSERT INTO public.roles (id, organization_id, code, name, role_type, is_active) VALUES
@@ -131,23 +135,23 @@ async function main() {
     ON CONFLICT (id) DO UPDATE SET is_active = true;
 
     INSERT INTO public.organization_modules (organization_id, module_id, is_active)
-    SELECT '${ORG}', m.id, true FROM public.modules m WHERE m.code = 'UserRole'
+    SELECT '${ORG}', m.id, true FROM public.modules m WHERE m.code IN ('UserRole', 'OrganizationMember')
     ON CONFLICT DO NOTHING;
 
     INSERT INTO public.organization_permissions (organization_id, module_id, module_action_id, is_active)
     SELECT '${ORG}', ma.module_id, ma.id, true
     FROM public.module_actions ma JOIN public.modules m ON m.id = ma.module_id
-    WHERE m.code = 'UserRole'
+    WHERE m.code IN ('UserRole', 'OrganizationMember')
     ON CONFLICT DO NOTHING;
 
     INSERT INTO public.department_modules (organization_id, department_id, module_id)
-    SELECT '${ORG}', '${DEPT_1}', m.id FROM public.modules m WHERE m.code = 'UserRole'
+    SELECT '${ORG}', '${DEPT_1}', m.id FROM public.modules m WHERE m.code IN ('UserRole', 'OrganizationMember')
     ON CONFLICT DO NOTHING;
 
     INSERT INTO public.role_permissions (organization_id, role_id, module_action_id)
     SELECT '${ORG}', '${R_ORG_ADMIN}', ma.id
     FROM public.module_actions ma JOIN public.modules m ON m.id = ma.module_id
-    WHERE m.code = 'UserRole'
+    WHERE m.code IN ('UserRole', 'OrganizationMember')
     ON CONFLICT DO NOTHING;
 
     DO $$
@@ -174,12 +178,28 @@ async function main() {
       ('${ORG}', '${U_M7}', '${R_EMP}', '${DEPT_1}', false, true),
       ('${ORG}', '${U_M8}', '${R_EMP}', '${DEPT_1}', false, true),
       ('${ORG}', '${U_M9}', '${R_EMP}', '${DEPT_1}', false, true),
-      ('${ORG}', '${U_M10}', '${R_EMP}', '${DEPT_3}', false, true)
+      ('${ORG}', '${U_M10}', '${R_EMP}', '${DEPT_3}', false, true),
+      ('${ORG}', '${U_M11}', '${R_EMP}', '${DEPT_1}', false, true)
     ON CONFLICT (organization_id, user_id) DO UPDATE
-      SET role_id = '${R_EMP}', is_active = true;
+      SET role_id = '${R_EMP}';
+
+    -- Reactivate any previously deactivated fixture members via the authorized Module 3 lifecycle RPC
+    DO $$
+    DECLARE v_rec RECORD;
+    BEGIN
+      PERFORM set_config('request.jwt.claim.role', 'service_role', true);
+      FOR v_rec IN
+        SELECT id FROM public.organization_members
+        WHERE organization_id = '${ORG}'
+          AND user_id IN ('${U_M1}','${U_M2}','${U_M3}','${U_M4}','${U_M5}','${U_M6}','${U_M7}','${U_M8}','${U_M9}','${U_M10}','${U_M11}')
+          AND is_active = false
+      LOOP
+        PERFORM public.rpc_reactivate_organization_member(v_rec.id, '${U_OWNER}', '${ORG}', '127.0.0.1'::inet, 'wp2-concurrency-setup');
+      END LOOP;
+    END $$;
 
     UPDATE public.organization_members SET department_id = '${DEPT_1}'
-    WHERE organization_id = '${ORG}' AND user_id IN ('${U_M1}','${U_M2}','${U_M3}','${U_M4}','${U_M5}','${U_M6}','${U_M7}','${U_M8}','${U_M9}');
+    WHERE organization_id = '${ORG}' AND user_id IN ('${U_M1}','${U_M2}','${U_M3}','${U_M4}','${U_M5}','${U_M6}','${U_M7}','${U_M8}','${U_M9}','${U_M11}');
     UPDATE public.organization_members SET department_id = '${DEPT_3}'
     WHERE organization_id = '${ORG}' AND user_id = '${U_M10}';
 
@@ -193,7 +213,8 @@ async function main() {
       ('${ORG}', '${U_M7}', '${R_EMP}', '${U_OWNER}'),
       ('${ORG}', '${U_M8}', '${R_EMP}', '${U_OWNER}'),
       ('${ORG}', '${U_M9}', '${R_EMP}', '${U_OWNER}'),
-      ('${ORG}', '${U_M10}', '${R_EMP}', '${U_OWNER}')
+      ('${ORG}', '${U_M10}', '${R_EMP}', '${U_OWNER}'),
+      ('${ORG}', '${U_M11}', '${R_EMP}', '${U_OWNER}')
     ON CONFLICT (organization_id, user_id) DO UPDATE SET role_id = '${R_EMP}';
   `);
   assert(setup.exitCode === 0, `Setup failed: ${setup.stderr}`);
@@ -249,18 +270,78 @@ async function main() {
   console.log('\nRACE 2 (Different Members):\n ', r2a.stderr, '\n ', r2b.stderr, '\n  Final:', s2a, '&&', s2b);
   assert(s2a === `true|${R_ORG_ADMIN}|${R_ORG_ADMIN}|false|1` && s2b === `true|${R_ORG_ADMIN}|${R_ORG_ADMIN}|false|1`, 'Race 2 failed');
 
-  // RACE 3: Target membership deactivation vs promotion
+  const deactivateSql = (lockId, targetUserId, actorId, tag) => `
+    DO $$
+    DECLARE v_pid INT := pg_backend_pid(); v_mem_id UUID; v_res JSONB; v_code TEXT; v_msg TEXT;
+    BEGIN
+      SELECT id INTO v_mem_id FROM public.organization_members WHERE organization_id='${ORG}' AND user_id='${targetUserId}';
+      PERFORM pg_advisory_lock_shared(${lockId});
+      PERFORM pg_advisory_unlock_shared(${lockId});
+      PERFORM set_config('request.jwt.claim.role', 'service_role', true);
+      v_res := public.rpc_deactivate_organization_member(v_mem_id, '${actorId}', '${ORG}', 'WP2 concurrent deactivation (${tag})', '127.0.0.1'::inet, 'wp2-concurrency-suite');
+      RAISE NOTICE 'RESULT|%|PID=%|OUTCOME=OK|CHANGED=%', '${tag}', v_pid, coalesce(v_res->>'changed', 'true');
+    EXCEPTION WHEN OTHERS THEN
+      GET STACKED DIAGNOSTICS v_code = RETURNED_SQLSTATE, v_msg = MESSAGE_TEXT;
+      RAISE NOTICE 'RESULT|%|PID=%|OUTCOME=ERR|SQLSTATE=%|MSG=%', '${tag}', v_pid, v_code, v_msg;
+    END $$;
+  `;
+
+  // RACE 3: Target membership deactivation (via Module 3 rpc_deactivate_organization_member) vs promotion
   const b3 = runBarrier(928003);
   await new Promise((r) => setTimeout(r, 120));
   const [, r3p, r3d] = await Promise.all([
     b3,
     runSession('r3p', promoteSql(928003, U_M4, 'R3_PROMO')),
-    runSession('r3d', `DO $$ DECLARE v_pid INT := pg_backend_pid(); BEGIN PERFORM pg_advisory_lock_shared(928003); PERFORM pg_advisory_unlock_shared(928003); UPDATE public.organization_members SET is_active=false WHERE organization_id='${ORG}' AND user_id='${U_M4}'; RAISE NOTICE 'RESULT|R3_DEACT|PID=%|OUTCOME=OK', v_pid; END $$;`),
+    runSession('r3d', deactivateSql(928003, U_M4, U_OWNER, 'R3_DEACT')),
   ]);
   const s3 = await verifyTarget(U_M4);
-  console.log('\nRACE 3 (Target Deactivation):\n ', r3p.stderr, '\n ', r3d.stderr, '\n  Final:', s3);
-  const [a3, om3, ur3, own3] = s3.split('|');
-  assert(a3 === 'false' && om3 === ur3 && own3 === 'false', `Race 3 failed: ${s3}`);
+  console.log('\nRACE 3 (Target Deactivation via RPC vs Promotion):\n ', r3p.stderr, '\n ', r3d.stderr, '\n  Final:', s3);
+  assert(!r3p.stderr.includes('SQLSTATE=40P01') && !r3d.stderr.includes('SQLSTATE=40P01'), 'Race 3 deadlock detected!');
+  assert(r3d.stderr.includes('OUTCOME=OK'), `Race 3 authorized deactivation must succeed: ${r3d.stderr}`);
+  const [a3, om3, ur3, own3, cnt3] = s3.split('|');
+  assert(a3 === 'false' && om3 === ur3 && own3 === 'false' && cnt3 === '1', `Race 3 failed: ${s3}`);
+  const r3Audit = await runSession('verify-r3-audit', `
+    SELECT count(*) FROM public.audit_logs
+    WHERE organization_id='${ORG}'
+      AND entity_type='organization_members'
+      AND entity_id=(SELECT id::text FROM public.organization_members WHERE organization_id='${ORG}' AND user_id='${U_M4}')
+      AND event_code='ORGANIZATION_MEMBER_DEACTIVATED';
+  `);
+  assert(r3Audit.exitCode === 0 && Number(r3Audit.stdout) >= 1, `Race 3 audit log missing for deactivated member: stdout=${r3Audit.stdout} stderr=${r3Audit.stderr}`);
+
+  // RACE 3B: Two concurrent deactivation attempts on the SAME active member (idempotency / conflict)
+  const b3b = runBarrier(928031);
+  await new Promise((r) => setTimeout(r, 120));
+  const [, r3ba, r3bb] = await Promise.all([
+    b3b,
+    runSession('r3ba', deactivateSql(928031, U_M11, U_OWNER, 'R3B_DEACT_A')),
+    runSession('r3bb', deactivateSql(928031, U_M11, U_OWNER, 'R3B_DEACT_B')),
+  ]);
+  const s3b = await verifyTarget(U_M11);
+  console.log('\nRACE 3B (Concurrent Deactivation x2):\n ', r3ba.stderr, '\n ', r3bb.stderr, '\n  Final:', s3b);
+  assert(!r3ba.stderr.includes('SQLSTATE=40P01') && !r3bb.stderr.includes('SQLSTATE=40P01'), 'Race 3B deadlock detected!');
+  assert(r3ba.stderr.includes('OUTCOME=OK') || r3bb.stderr.includes('OUTCOME=OK'), 'Race 3B: at least one deactivation must succeed');
+  const [a3b, om3b, ur3b, own3b, cnt3b] = s3b.split('|');
+  assert(a3b === 'false' && om3b === ur3b && own3b === 'false' && cnt3b === '1', `Race 3B failed: ${s3b}`);
+
+  // RACE 3C: Security boundary assertions (direct DML blocked by trigger + unauthorized actor blocked by RPC)
+  const r3cDirect = await runSession('r3c-direct-dml', `
+    DO $$
+    DECLARE v_code TEXT;
+    BEGIN
+      PERFORM set_config('request.jwt.claim.role', 'authenticated', true);
+      UPDATE public.organization_members SET is_active = false WHERE organization_id='${ORG}' AND user_id='${U_M5}';
+      RAISE EXCEPTION 'SECURITY FAILURE: direct DML was not blocked by fn_guard_organization_member_lifecycle!';
+    EXCEPTION WHEN insufficient_privilege THEN
+      GET STACKED DIAGNOSTICS v_code = RETURNED_SQLSTATE;
+      RAISE NOTICE 'RESULT|R3C_DIRECT_DML|BLOCKED|SQLSTATE=%', v_code;
+    END $$;
+  `);
+  assert(r3cDirect.stderr.includes('RESULT|R3C_DIRECT_DML|BLOCKED|SQLSTATE=42501'), `Race 3C direct DML guard failed: ${r3cDirect.stderr}`);
+
+  const r3cUnauth = await runSession('r3c-unauth-actor', deactivateSql(928032, U_M5, U_M5, 'R3C_UNAUTH'));
+  assert(r3cUnauth.stderr.includes('OUTCOME=ERR|SQLSTATE=42501'), `Race 3C unauthorized actor guard failed: ${r3cUnauth.stderr}`);
+  console.log('\nRACE 3C (Lifecycle Guard & Auth Boundary):\n ', r3cDirect.stderr, '\n ', r3cUnauth.stderr);
 
   // RACE 4: Conflicting role assignment (rpc_assign_user_role) vs promotion
   const b4 = runBarrier(928004);
@@ -352,10 +433,11 @@ async function main() {
       (SELECT count(*) FROM public.organization_members WHERE organization_id='${ORG}' AND is_owner=true) || '|' ||
       (SELECT user_id FROM public.organization_members WHERE organization_id='${ORG}' AND is_owner=true) || '|' ||
       (SELECT count(*) FROM private.rpc_role_promotion_claims) || '|' ||
-      (SELECT count(*) FROM private.rpc_audit_claims);
+      (SELECT count(*) FROM private.rpc_audit_claims) || '|' ||
+      (SELECT count(*) FROM private.rpc_member_lifecycle_claims);
   `);
-  console.log('\nFINAL GLOBAL INVARIANTS (owner_count|owner_id|promo_claims|audit_claims):', finalCheck.stdout);
-  assert(finalCheck.stdout === `1|${U_OWNER}|0|0`, `Final global invariants violated: ${finalCheck.stdout}`);
+  console.log('\nFINAL GLOBAL INVARIANTS (owner_count|owner_id|promo_claims|audit_claims|lifecycle_claims):', finalCheck.stdout);
+  assert(finalCheck.stdout === `1|${U_OWNER}|0|0|0`, `Final global invariants violated: ${finalCheck.stdout}`);
 
   console.log('\nALL 9 WP-2 + WP2-REV-02 MULTI-CONNECTION PG17 CONCURRENCY RACES PASSED.');
 }
