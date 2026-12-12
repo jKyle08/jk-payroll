@@ -6,6 +6,8 @@ export default defineConfig({
     // Local embedded PostgreSQL (PGlite) integration suites remain included.
     exclude: [
       ...configDefaults.exclude,
+      // P5.6B.3 (Activity C): Playwright E2E specs are executed via Playwright, not Vitest.
+      'tests/e2e/**',
       'tests/integration/phase1-3-foundation-live.integration.test.ts',
       'tests/integration/security-postgres.integration.test.ts',
     ],

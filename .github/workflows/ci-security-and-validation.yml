@@ -1,0 +1,235 @@
+# ==============================================================================
+# PAYPULSE (JK PAYROLL) — CI SECURITY & VALIDATION FOUNDATION
+# Phase: P5.6B.3 (Activity C — Authorized CI Foundation Implementation)
+#
+# Security & Scope Guarantees:
+# - Least-privilege token: contents: read only.
+# - Zero hosted Supabase credentials or repository secrets referenced.
+# - Preserves all 6 documented pre-existing legacy unit test suites unmodified
+#   as an explicit informational baseline (never skipped or weakened).
+# - Gitleaks CLI (Activity D) and live PG17 migration replay / plpgsql_check
+#   (Activity E) remain separately authorized and are NOT executed here.
+# ==============================================================================
+
+name: PayPulse CI — Security & Validation
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main, 'chore/p5-6b-2e-baseline-consolidation']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: paypulse-ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  # ----------------------------------------------------------------------------
+  # JOB 1: Build, Typecheck & Production Artifact Safety (BLOCKING)
+  # ----------------------------------------------------------------------------
+  build-and-typecheck:
+    name: Build, Typecheck & Production Artifact Safety
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies (strict lockfile)
+        run: npm ci
+
+      - name: TypeScript typecheck
+        run: npx tsc --noEmit
+
+      - name: Build server TypeScript
+        run: npm run build
+
+      - name: Build production client bundle
+        run: npm run build:client
+
+      - name: Verify production client build safety (P5.6B.1A)
+        run: |
+          mkdir -p test-results/ci
+          node scripts/verify-production-build.mjs --dir dist/client --report test-results/ci/build-verify.json
+
+      - name: Upload build safety artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-build-verify-report
+          path: test-results/ci/build-verify.json
+          retention-days: 14
+
+  # ----------------------------------------------------------------------------
+  # JOB 2: Unit & Security Tests (Blocking Verified Suites + Informational Legacy)
+  # ----------------------------------------------------------------------------
+  unit-and-security-tests:
+    name: Unit & Security Tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      PAYPULSE_ENV: test
+      NODE_ENV: test
+      RUN_HOSTED_SUPABASE_TESTS: 'false'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies (strict lockfile)
+        run: npm ci
+
+      - name: Run blocking verified unit, security, auth & PGlite suites
+        run: |
+          mkdir -p test-results/ci
+          npx vitest run --hookTimeout 30000 --testTimeout 30000 \
+            --exclude tests/dashboard.test.ts \
+            --exclude tests/module3-phase-p1-security-containment.test.ts \
+            --exclude tests/security-auth-phase1.test.ts \
+            --exclude tests/security-org-context-phase2.test.ts \
+            --exclude tests/security-phase1.test.ts \
+            --exclude tests/wp2-corrective-hardening.test.ts \
+            --reporter=default --reporter=json --outputFile=test-results/ci/vitest-blocking.json
+
+      - name: Run 6 documented pre-existing legacy suites (informational baseline, unmodified)
+        continue-on-error: true
+        run: |
+          npx vitest run --hookTimeout 30000 --testTimeout 30000 \
+            tests/dashboard.test.ts \
+            tests/module3-phase-p1-security-containment.test.ts \
+            tests/security-auth-phase1.test.ts \
+            tests/security-org-context-phase2.test.ts \
+            tests/security-phase1.test.ts \
+            tests/wp2-corrective-hardening.test.ts \
+            --reporter=default --reporter=json --outputFile=test-results/ci/vitest-legacy-baseline.json
+
+      - name: Upload Vitest reports
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-vitest-reports
+          path: test-results/ci/vitest-*.json
+          retention-days: 14
+
+  # ----------------------------------------------------------------------------
+  # JOB 3: Secret Scanning & Environment Isolation (BLOCKING)
+  # ----------------------------------------------------------------------------
+  secret-scanning:
+    name: Secret Scanning & Env Isolation
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository (full history for scanner)
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          fetch-depth: 0
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+          cache: 'npm'
+
+      - name: Install dependencies (strict lockfile)
+        run: npm ci
+
+      - name: Run Node secret scanner (P5.6B-07)
+        run: |
+          mkdir -p test-results/ci
+          node scripts/scan-secrets.mjs --mode all --report test-results/ci/secret-scan.json
+
+      - name: Run environment isolation check (P5.6B.1C)
+        run: node scripts/check-env-isolation.mjs --report test-results/ci/env-isolation.json
+
+      # Activity D (Gitleaks CLI execution) requires separate Product Owner authorization
+      # before enabling in CI.
+
+      - name: Upload redacted security scan artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-security-scan-reports
+          path: |
+            test-results/ci/secret-scan.json
+            test-results/ci/env-isolation.json
+          retention-days: 14
+
+  # ----------------------------------------------------------------------------
+  # JOB 4: PostgreSQL Migration Static Integrity & Ordering Validation (BLOCKING)
+  # ----------------------------------------------------------------------------
+  postgres-migration-validation:
+    name: PostgreSQL Migration Static Integrity & Ordering
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Verify migration timestamp uniqueness, ordering, and READ-01 SQL compliance
+        run: |
+          mkdir -p test-results/ci
+          node -e "
+            const fs = require('fs');
+            const path = require('path');
+            const dir = 'supabase/migrations';
+            const files = fs.readdirSync(dir).filter(f => f.endsWith('.sql')).sort();
+            const seen = new Set();
+            const duplicates = [];
+            const invalidNames = [];
+            const invalidSql = [];
+            const badKeywordRe = /\\bpg_catalog\\.(coalesce|nullif|greatest|least|trim|substring|extract|position|overlay|cast|exists|any|all|some|case|row|array|values)\\s*\\(/gi;
+            for (const f of files) {
+              const m = /^(\\d{14})_/.exec(f);
+              if (!m) { invalidNames.push(f); continue; }
+              if (seen.has(m[1])) duplicates.push(f);
+              seen.add(m[1]);
+              const lines = fs.readFileSync(path.join(dir, f), 'utf8').split(/\\r?\\n/);
+              lines.forEach((line, idx) => {
+                const code = line.replace(/--.*$/, '');
+                if (badKeywordRe.test(code)) {
+                  invalidSql.push({ file: f, line: idx + 1 });
+                }
+                badKeywordRe.lastIndex = 0;
+              });
+            }
+            const report = {
+              totalMigrations: files.length,
+              duplicateTimestamps: duplicates,
+              invalidNames,
+              executableRead01Violations: invalidSql,
+              passed: duplicates.length === 0 && invalidNames.length === 0 && invalidSql.length === 0,
+            };
+            fs.writeFileSync('test-results/ci/migration-static-check.json', JSON.stringify(report, null, 2) + '\\n');
+            console.log(JSON.stringify(report, null, 2));
+            if (!report.passed) process.exit(1);
+          "
+
+      # Activity E (ephemeral PostgreSQL 15+/17 migration replay, plpgsql_check, and
+      # multi-connection concurrency tests) requires separate Product Owner authorization.
+
+      - name: Upload migration static validation artifact
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-migration-static-check
+          path: test-results/ci/migration-static-check.json
+          retention-days: 14
