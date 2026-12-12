@@ -1,80 +1,74 @@
 # PayPulse Master Phase Register
 
-Status reflects repository evidence as of 2026-11-22. A specification is not implementation, an authored migration is not applied, and a test plan is not an executed test. `VERIFIED` alone contributes to completion percentage; no phase is marked COMPLETED without all acceptance criteria and required gates.
+Status reflects repository evidence as of **2026-12-13 (Asia/Manila)** on `main` @ `54f595be4ce63fb382b3b20de17fdb1ef6d78196` (with uncommitted local worktree changes through `P5.6B.2A`). A specification is not implementation, an authored migration is not applied, and local acceptance does not constitute hosted staging or production approval.
+
+---
 
 ## Summary
 
-| Phase | Objective | Status | Verified completion | Dependencies / acceptance summary |
-|---|---|---|---:|---|
-| 1 | Initial foundation and architecture | NOT VERIFIED | N/A | Historical baseline exists, but no complete phase acceptance report identified. |
-| 2 | Database architecture / ERD / DDL / RLS / permissions | CONDITIONALLY COMPLETE | 0% verified | Design report exists; acceptance requires independent review and comparison to deployed state. |
-| 2.1 | Trusted actor and function-security correction | NOT VERIFIED | N/A | Five artifacts exist; final accepted/reviewed status not established independently. |
-| 2.2 | Architecture closure / implementation readiness | CONDITIONALLY COMPLETE | 0% implemented; 10/10 architecture artifacts authored | Report claims closure; P-01 and staging remain open; no implementation inferred. |
-| 3.0 | Migration authoring and staging preflight | CONDITIONALLY COMPLETE | 5/7 workstreams documented complete; 0 migrations verified applied | Two migrations authored; peer review and staging gates open. |
-| 3.0.1 | Three-level authorization model | UNDER REVIEW | N/A | Architecture decision exists; business approvals and preflight remain open. |
-| 3.0.2 | Single-organization authorization design | UNDER REVIEW | N/A | Architecture exists; report explicitly says Phase 3.1 not authorized. |
-| 3.1 | Authority consolidation / DB hardening | IN PROGRESS | Local implementation evidenced; local verification reported; live DB NOT VERIFIED | Source changes, migrations 20/21 and remediation reports exist; deployed preflight and production approval absent. |
-| 3.1B | Database role authorization boundary remediation | CONDITIONALLY COMPLETE (local) | Local tests reported; authentic PG verification 0 | Migration 21 authored; real PostgreSQL/concurrency verification remains open. |
-| 3.1C | Real PostgreSQL verification and migration readiness | BLOCKED | 0 authentic PG executions | Report says PostgreSQL runtime unavailable; remote DB not accessed; NOT READY. |
+| Phase / Workstream | Layer | Objective | Status | Verified Completion | Dependencies / Acceptance Summary |
+| :--- | :--- | :--- | :---: | :--- | :--- |
+| **Phases 1 – 3 (`1.0`–`3.1`)** | Core Foundation & RBAC | Core schema, multi-tenancy, Decision P-01 Option C RBAC, migrations 1–27 | `CONDITIONALLY COMPLETE` | Verified on dev/remote PG (27 migrations, 510/510 baseline tests); prod approval NO | Baseline closed in [`PAYPULSE_PHASES_1_3_FINAL_ENGINEERING_REPORT.md`](../PAYPULSE_PHASES_1_3_FINAL_ENGINEERING_REPORT.md) & [`SECURITY_REMEDIATION_MASTER_TRACKER.md`](../security/SECURITY_REMEDIATION_MASTER_TRACKER.md). |
+| **Stage 4b & Stage 5** | Core Governance | Slug/ACL fixes (`FIND-S4-01/03/04`) & PO policy approvals (`PO-DEC-05..07`) | `CONDITIONALLY COMPLETE` | Dev accepted (`mdonkcclybalmvathrez`, 34 migrations); prod approval NO | Accepted `2026-11-27` in [`PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md`](../security/PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md). |
+| **WP-1 – WP-3** | Core RBAC & Audit | Permission catalog, OrgAdmin promotion RPC (`PO-DEC-08`), atomic claim-aware audit triggers | `CONDITIONALLY COMPLETE` | Dev accepted w/ qualifications (`mdonkcclybalmvathrez`, 40 migrations); prod approval NO | Closed in [`PAYPULSE_WP1_ACCEPTANCE_CLOSURE_REPORT.md`](../../PAYPULSE_WP1_ACCEPTANCE_CLOSURE_REPORT.md) & [`PAYPULSE_WP3_DEVELOPMENT_MILESTONE_CLOSURE_REPORT.md`](../../PAYPULSE_WP3_DEVELOPMENT_MILESTONE_CLOSURE_REPORT.md). |
+| **Org Settings & Statutory Engine** | Core Org + HRIS Domain | Org Settings CRUD parity, Legal Entities CRUD, PH Statutory & Tax Engine + UI | `CONDITIONALLY COMPLETE` | Local unit + PGlite verified (`20261130000001`–`03`); hosted NOT VERIFIED | Handover in [`ORGANIZATION_SETTINGS_CRUD_REMEDIATION_HANDOVER.md`](../implementation/ORGANIZATION_SETTINGS_CRUD_REMEDIATION_HANDOVER.md). |
+| **Module 2 / 2.1 (Departments)** | Core Org Structure | Department CRUD, ADR-012 deactivate/reactivate lifecycle, `F-01`–`F-12` remediation | `CONDITIONALLY COMPLETE` | Local unit (57/57 suites, 856/856 tests at closure) + PGlite verified (`20261130000004`, `20261201000001`); hosted NOT VERIFIED | Handover in [`DEPARTMENT_MANAGEMENT_MODULE_2_1_REMEDIATION_HANDOVER.md`](../implementation/DEPARTMENT_MANAGEMENT_MODULE_2_1_REMEDIATION_HANDOVER.md). |
+| **Module 3 (`P1`–`P4.1`, Org Members)** | Core Membership & RBAC | Tenant membership foundation, lifecycle hardening, `auth_version` outbox fencing, backend cutover, Member UI | `CONDITIONALLY COMPLETE` | Independently accepted locally (`PASS WITH QUALIFICATIONS`, migrations `20261202000001`–`04`); hosted & live browser NOT VERIFIED | Acceptance in [`PAYPULSE_MODULE_3_PHASE_P4_1_INDEPENDENT_ACCEPTANCE_REVIEW.md`](../../PAYPULSE_MODULE_3_PHASE_P4_1_INDEPENDENT_ACCEPTANCE_REVIEW.md). |
+| **P5.6A (`P5.6A.0`–`P5.6A.4-R1`)** | Core Authentication | Express BFF server-managed sessions, HttpOnly RT cookie, CSRF, memory-only AT, Web Locks, upstream logout revocation, cookie-backed org switching | `CONDITIONALLY COMPLETE` | Locally accepted (`PASS WITH QUALIFICATIONS`; 16 targeted suites 228/228, offline Chromium); hosted Supabase NOT VERIFIED | Closure in [`P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md`](../architecture/P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md). |
+| **P5.6B (`P5.6B.0`–`P5.6B.2A`)** | Core Security & Env Isolation | Production build safety, `PAYPULSE_ENV` contract, startup/seed guards, dev/main secret separation, quarantine NTFS ACL lockdown | `CONDITIONALLY COMPLETE` | `P5.6B.1A–1C` independently accepted (`P5.6B.2`); `P5.6B.2A` completed & ready for PO review | Acceptance in [`P5.6B-2-INDEPENDENT-SECURITY-REMEDIATION-ACCEPTANCE.md`](../security/P5.6B-2-INDEPENDENT-SECURITY-REMEDIATION-ACCEPTANCE.md) & [`P5.6B-2A-LOCAL-SECURITY-CLEANUP.md`](../security/P5.6B-2A-LOCAL-SECURITY-CLEANUP.md). |
+| **Remaining RBAC UIs & Delegation (`WP-6`)** | Core RBAC Extensions | Standalone Role Permission Matrix UI, User Permission Overrides UI, Delegation runtime (`PO-DEC-07`) | `IN PROGRESS` / `NOT AUTHORIZED` | Backend access-control APIs + `Delegation` catalog exist; UIs gated as `UNDER_DEVELOPMENT`; `WP-6` runtime `NOT AUTHORIZED` | [`src/features/system-state/types.ts`](../../src/features/system-state/types.ts), [`PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md`](../security/PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md). |
+| **HRIS & Payroll Domain UIs** | HRIS / Payroll Domain | Staff Profiles (`/admin/profiles`), Payroll Processing (`/payroll/compute`), Leave Requests (`/leaves/requests`), Leave Policies (`/leaves/types`) | `IN PROGRESS` | Backend routes/services exist; frontend routes intentionally gated behind `<UnderDevelopmentPage />` | [`src/client/RootApp.tsx`](../../src/client/RootApp.tsx#L474-L534), [`src/features/system-state/types.ts`](../../src/features/system-state/types.ts#L80-L115). |
+| **Hosted Staging & Production Release (`P5.6C`)** | Deployment & Ops | Hosted Supabase auth/hook/RT validation, migrations 41–51 remote push, `main` JWT rotation, production release sign-off | `BLOCKED` | `0` hosted validations run for `P5.6A`/`P5.6B`/migrations `41`–`51`; production approval `NO` | [`PRODUCTION_RELEASE_CHECKLIST.md`](../PRODUCTION_RELEASE_CHECKLIST.md), [`SECURITY_PRODUCTION_READINESS.md`](../security/SECURITY_PRODUCTION_READINESS.md). |
 
-## Detailed phase records
+---
 
-### Phase 1 — Initial system foundation and architecture
+## Detailed Phase Records
 
-- **Objective / scope:** Establish initial application, tenant model and foundational security. **Status:** NOT VERIFIED.
-- **Dates:** Not verified. **Dependencies:** historical implementation baseline. **Acceptance:** identify authoritative Phase 1 requirements and contemporaneous verification; reconcile to current source and deployed state.
-- **Workstreams:** architecture/database/backend/frontend/security/testing/deployment all NOT VERIFIED as a coherent phase. Evidence: `ARCHITECTURE.md`, migrations 1–9, archived security report; these prove artifacts exist, not phase acceptance.
-- **Deliverables:** architecture authored; initial migrations authored; migration application and current deployment NOT VERIFIED.
-- **Open:** identify project history/acceptance evidence; verify database baseline through authorized read-only inventory. **Exit:** documented requirements, verified implementation and tests, deployment evidence where applicable.
+### Phases 1 – 3 (`1.0` – `3.1`) — Multi-Tenant Foundation & Option C RBAC
+- **Objective:** Establish multi-tenant schema, composite FKs, RLS isolation in `private` schema, invitation-based onboarding, and Decision P-01 Option C 3-tier cascading RBAC.
+- **Status:** `CONDITIONALLY COMPLETE` (Pre-Production/Staging Baseline verified on dev; production approval not granted).
+- **Evidence:** [`docs/PAYPULSE_PHASES_1_3_FINAL_ENGINEERING_REPORT.md`](../PAYPULSE_PHASES_1_3_FINAL_ENGINEERING_REPORT.md), [`docs/security/SECURITY_REMEDIATION_MASTER_TRACKER.md`](../security/SECURITY_REMEDIATION_MASTER_TRACKER.md), checkpoint commit `54f595b`.
 
-### Phase 2 — Database architecture and migration specification
+### Stage 4b, Stage 5, and WP-1 – WP-3 — RBAC Governance & Atomic Audit Architecture
+- **Objective:** Remediate dev ACL/slug findings (`FIND-S4-01/03/04`), reconcile PO decisions (`PO-DEC-05`–`08`), enforce permission catalog & `PayrollProcessing.Approve` separation (WP-1), implement owner-only OrgAdmin promotion RPC (WP-2), and cut over to claim-aware immutable audit triggers (WP-3).
+- **Status:** `CONDITIONALLY COMPLETE` (Accepted on dev `mdonkcclybalmvathrez` through migration 40; production deployment not approved).
+- **Evidence:** [`PAYPULSE_WP1_ACCEPTANCE_CLOSURE_REPORT.md`](../../PAYPULSE_WP1_ACCEPTANCE_CLOSURE_REPORT.md), [`PAYPULSE_WP3_DEVELOPMENT_MILESTONE_CLOSURE_REPORT.md`](../../PAYPULSE_WP3_DEVELOPMENT_MILESTONE_CLOSURE_REPORT.md), [`docs/security/PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md`](../security/PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md).
 
-- **Objective:** Specify relational model, tenancy, RLS, permissions and migration plan. **Status:** CONDITIONALLY COMPLETE as design only.
-- **Dates:** not verified. **Dependencies:** Phase 1 baseline. **Acceptance:** review the final design against current schema and close contradictions; deployed parity separately verified.
-- **Workstreams:** Architecture AUTHORED (`PAYPULSE_PHASE_2_DATABASE_ARCHITECTURE.md`); DB design AUTHORED; runtime/security/testing/deployment NOT VERIFIED by that design artifact.
-- **Deliverables:** final architecture report AUTHORED; actual migration execution, security test execution, deployment NOT VERIFIED.
-- **Open:** source report itself says it does not authorize Phase 3. **Exit:** design review acceptance plus separate implementation and verification evidence.
+### Organization Settings CRUD & Statutory Engine (`2026-11-30`)
+- **Objective:** Achieve PostgreSQL persistence parity for Organization Settings, implement Legal Entities CRUD, harden statutory identifier encryption, and deliver the Philippine Statutory & Tax Calculation Engine + UI (`/admin/statutory-tables`).
+- **Status:** `CONDITIONALLY COMPLETE` (Implemented, unit-tested, and PGlite-verified locally; hosted DB validation not run).
+- **Migrations:** `20261130000001`–`20261130000003`.
+- **Evidence:** [`docs/implementation/ORGANIZATION_SETTINGS_CRUD_REMEDIATION_HANDOVER.md`](../implementation/ORGANIZATION_SETTINGS_CRUD_REMEDIATION_HANDOVER.md).
 
-### Phase 2.1 — Trusted actor, DB function security and architecture corrections
+### Module 2 / 2.1 — Department Management CRUD & ADR-012 Lifecycle (`2026-11-30` – `2026-12-01`)
+- **Objective:** Implement hierarchical department management with ADR-012 deactivate/reactivate lifecycle (no physical delete) and remediate all 12 independent acceptance findings (`F-01`–`F-12`).
+- **Status:** `CONDITIONALLY COMPLETE` (Locally remediated and PGlite-verified; standalone PG17 concurrency, browser E2E, and hosted validation not run).
+- **Migrations:** `20261130000004`, `20261201000001`.
+- **Evidence:** [`docs/implementation/DEPARTMENT_MANAGEMENT_INDEPENDENT_ACCEPTANCE_REVIEW.md`](../implementation/DEPARTMENT_MANAGEMENT_INDEPENDENT_ACCEPTANCE_REVIEW.md), [`docs/implementation/DEPARTMENT_MANAGEMENT_MODULE_2_1_REMEDIATION_HANDOVER.md`](../implementation/DEPARTMENT_MANAGEMENT_MODULE_2_1_REMEDIATION_HANDOVER.md).
 
-- **Objective:** Define request-scoped caller identity, function privilege boundaries, admin lifecycle and recovery. **Status:** NOT VERIFIED (artifacts present; phase acceptance not established).
-- **Dates:** not verified. **Dependencies:** Phase 2 design. **Acceptance:** independent technical review, resolve policy questions, execute security plan only in authorized target.
-- **Workstreams:** Architecture AUTHORED; DB security design AUTHORED; application/backend implementation NOT VERIFIED; PostgreSQL testing NOT VERIFIED; deployment NOT VERIFIED.
-- **Deliverables:** five root `PAYPULSE_PHASE_2_1_*.md` files AUTHORED; no evidence of execution from those plans.
-- **Open:** confirm final decision record and any review/approval evidence. **Exit:** recorded approval and verification report, with implementation status split by artifact.
+### Module 3 (`P1` – `P4.1`) — Organization Members (`2026-12-02` – `2026-12-06`)
+- **Objective:** Deliver tenant-scoped `organization_members` foundation, deactivate/reactivate lifecycle, `auth_version` + outbox fencing, backend cutover, and full Organization Members UI (`/admin/organization-members`) with P4.1 remediation (`P4-REV-01`–`05`).
+- **Status:** `CONDITIONALLY COMPLETE` (`PASS WITH QUALIFICATIONS` in independent acceptance review; minor Low observations `P4.1-REV-01/02`, live browser switching and hosted DB not run).
+- **Migrations:** `20261202000001`–`20261202000004`.
+- **Evidence:** [`PAYPULSE_MODULE_3_PHASE_P4_1_INDEPENDENT_ACCEPTANCE_REVIEW.md`](../../PAYPULSE_MODULE_3_PHASE_P4_1_INDEPENDENT_ACCEPTANCE_REVIEW.md).
 
-### Phase 2.2 — Architecture closure and implementation readiness
+### P5.6A (`P5.6A.0` – `P5.6A.4-R1`) — Authentication Foundation (`2026-12-12`)
+- **Objective:** Replace browser-stored tokens with Option B server-managed Supabase sessions via same-origin Express BFF: `HttpOnly` `paypulse_rt` cookie, double-submit CSRF (`paypulse_csrf`), memory-only access tokens, cross-tab Web Locks (`RefreshLockCoordinator`), current-session upstream revocation (`scope='local'`), and cookie-backed organization switching.
+- **Status:** `CONDITIONALLY COMPLETE` (`LOCALLY ACCEPTED WITH QUALIFICATIONS`; production readiness not declared).
+- **Open Qualifications:** Hosted Supabase validation (`custom_access_token_hook`, live RT rotation, HTTPS `Secure` cookies), `A4-REV-05` & `P5.6A.3-QUAL-01..03` (Low), Firefox `BLOCKED`, Safari `NOT VERIFIED`, and legacy CSRF test maintenance in `tests/security-org-context-phase2.test.ts`.
+- **Evidence:** [`docs/architecture/P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md`](../architecture/P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md).
 
-- **Objective:** Close architecture decisions and prepare implementation contracts. **Status:** CONDITIONALLY COMPLETE (architecture closure reported; no implementation inferred).
-- **Evidence:** `PAYPULSE_PHASE_2_2_ARCHITECTURE_CLOSURE_REPORT.md`, `PAYPULSE_PHASE_2_2_FINAL_DECISION_RECORD.md`, and nine companion specifications exist (10/10 deliverables authored per report).
-- **Dates:** report dates not independently normalized; see source records. **Dependencies:** P-01, implementation authorization, staging review.
-- **Workstreams:** architecture/API/security/DB specifications AUTHORED; backend/frontend/database implementation NOT VERIFIED; test scenarios SPECIFIED, not executed; deployment NOT VERIFIED.
-- **Acceptance:** all 10 artifacts present; independent architecture signoff, P-01 decision, and any mandatory governance conditions remain pending. **Completion:** 0% verified runtime deliverables; document count must not be presented as implementation percentage.
-- **Exit:** close governing decisions; review contracts; then separate authorized implementation phase with tests and environment evidence.
+### P5.6B (`P5.6B.0` – `P5.6B.2A`) — Environment & Secret Isolation (`2026-12-12`)
+- **Objective:** Audit and remediate pre-staging secret/environment isolation: production build safety (`P5.6B.1A`), startup/env/seed guards (`P5.6B.1B`), local dev/main credential separation & legacy `.env` quarantine (`P5.6B.1C`), independent acceptance (`P5.6B.2`), and local security cleanup of quarantine NTFS ACLs, docs, and `.gitleaks.toml` (`P5.6B.2A`).
+- **Status:** `CONDITIONALLY COMPLETE` (`P5.6B.1A–1C` accepted with qualifications; `P5.6B.2A` completed and awaiting PO review).
+- **Open Qualifications:** `P5.6B2-HOSTED-01` (High — hosted `main` JWT signing-secret rotation requires separate PO authorization), inactive hosted secret retention in `.env.main.local` (`ALLOW_LOCAL_JWT=false`), and `P5.6B2-SCAN-01` (Low — Gitleaks CLI binary not installed locally).
+- **Evidence:** [`docs/security/P5.6B-2-INDEPENDENT-SECURITY-REMEDIATION-ACCEPTANCE.md`](../security/P5.6B-2-INDEPENDENT-SECURITY-REMEDIATION-ACCEPTANCE.md), [`docs/security/P5.6B-2A-LOCAL-SECURITY-CLEANUP.md`](../security/P5.6B-2A-LOCAL-SECURITY-CLEANUP.md).
 
-### Phase 3.0 — Migration authoring and staging preflight
+### Remaining RBAC Extensions & HRIS/Payroll Domain UIs
+- **Objective:** Deliver standalone UIs for `RolePermission` (`/admin/permissions`), `UserPermission` (`/admin/security/user-overrides`), `EmployeeProfile` (`/admin/profiles`), `PayrollProcessing` (`/payroll/compute`), `RequestForLeave` (`/leaves/requests`), `TypeOfLeave` (`/leaves/types`), plus `WP-6` Delegation runtime.
+- **Status:** `IN PROGRESS` (backend APIs mounted in `src/server/routes/index.ts`; frontend routes gated behind `<UnderDevelopmentPage />`; `WP-6` not authorized).
+- **Evidence:** [`src/client/RootApp.tsx`](../../src/client/RootApp.tsx#L474-L534), [`src/features/system-state/types.ts`](../../src/features/system-state/types.ts#L70-L115).
 
-- **Objective:** Baseline audit, governance gate, staging preflight, migrations A/B, SQL review and security tests. **Status:** CONDITIONALLY COMPLETE for local preparation; preflight BLOCKED.
-- **Evidence:** `docs/archive/phase-3/PAYPULSE_PHASE_3_0_FINAL_READINESS_ASSESSMENT.md`, execution report, workstream documents; migrations `20261122100001` and `20261122100002` are present.
-- **Workstreams:** A repository baseline COMPLETED per report; B governance check COMPLETED with P-01 pending; C staging preflight BLOCKED; D authoring COMPLETED (AUTHORED only); E static security review COMPLETED per report; F test preparation COMPLETED, execution blocked; G final assessment AUTHORED.
-- **Completion:** 5/7 listed workstreams reported completed = 71% preparation workstreams; this is not implementation completion. 0/2 migrations verified as applied. Source report states 38 scenarios, 0 live PostgreSQL tests executed.
-- **Approvals/dependencies:** P-01; owner designation of disposable staging; explicit read-only authorization; peer review; real PostgreSQL evidence.
-- **Exit:** complete preflight and approval gates, reconcile newer repo artifacts, review migrations, then separate authorization for execution.
-
-### Phase 3.0.1 and 3.0.2 — Authorization architecture decisions
-
-- **Objective:** Consolidate authorization authority and decide single-organization semantics. **Status:** UNDER REVIEW; design only.
-- **Evidence:** `docs/security/PHASE_3_0_1_AUTHORIZATION_MODEL_DECISION.md`, `PHASE_3_0_1_THREE_LEVEL_AUTHORIZATION_ARCHITECTURE.md`, `PHASE_3_0_2_SINGLE_ORGANIZATION_AUTHORIZATION_ARCHITECTURE.md`.
-- **Workstreams:** architecture AUTHORED; business decisions and deployed data inventory NOT VERIFIED; implementation NOT STARTED according to source documents.
-- **Open:** permissions, owner semantics, payroll access, delegation, lockout and inventory. **Exit:** explicit approvals, deployed read-only inventory, reconciled acceptance plan.
-
-### Phase 3.1 — Authority consolidation and DB boundary hardening
-
-- **Objective:** Implement and verify approved authority model and DB boundaries. **Status:** IN PROGRESS locally; live verification blocked.
-- **Evidence:** Gate 0–1 report records source review and 482/482 test alignment. `PHASE_3_1_SUPERADMIN_ROLE_ASSIGNMENT_REMEDIATION.md` reports migration 20 and 37 focused local tests plus build passing. `PHASE_3_1B_DATABASE_ROLE_AUTHORIZATION_REMEDIATION.md` documents migration 21 and local checks. Migrations 20/21 and application/test changes are present in the dirty worktree. Phase 3.1C says no authentic PostgreSQL runtime was available and concludes NOT READY. Two later Phase 3.0A/B files need sequence reconciliation.
-- **Workstreams:** local source implementation IMPLEMENTED; focused local tests/build REPORTED TESTED; Gate 1 suite REPORTED 482/482; migrations 20–21 and 3.0A/B AUTHORED; authentic PG verification BLOCKED; remote migration/deployment NOT VERIFIED; production approval NO.
-- **Open:** safe target, migration ledger, conflicts, ownership/invitation decisions, peer review, real PG suite. **Exit:** decisions and inventory approved, exact migration sequence reviewed, authentic PostgreSQL verification, staging verification, release approval.
-
-## Percentage method
-
-For each phase, count the phase's explicitly required deliverables/criteria. Only criteria with direct evidence of verified completion count in the numerator. `AUTHORED`, `SPECIFIED`, `TESTED` (without result evidence), and `DEPLOYED` (without deployment record) remain distinct. If no stable list/denominator is established, report N/A rather than a subjective percentage. Conditional approval gates can keep a phase from COMPLETED even when a workstream percentage is 100%.
+### Hosted Staging Validation & Production Release (`P5.6C` / Release Gate)
+- **Objective:** Execute hosted Supabase validation on a designated disposable staging project, push/verify migrations `41`–`51`, rotate hosted `main` JWT signing secret, and complete [`PRODUCTION_RELEASE_CHECKLIST.md`](../PRODUCTION_RELEASE_CHECKLIST.md).
+- **Status:** `BLOCKED` / `NOT STARTED` (requires separate PO authorization).
