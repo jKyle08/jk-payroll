@@ -233,3 +233,76 @@ jobs:
           name: ci-migration-static-check
           path: test-results/ci/migration-static-check.json
           retention-days: 14
+
+  # ----------------------------------------------------------------------------
+  # JOB 5: Isolated Linux PostgreSQL 17 Replay, plpgsql_check & Concurrency (BLOCKING)
+  # Phase: P5.6B.7C (WP-C — Authorized Gate 5 & Gate 6 Linux PG17 Validation)
+  # ----------------------------------------------------------------------------
+  postgres17-replay-and-plpgsql-check:
+    name: PostgreSQL 17 Replay, plpgsql_check & Concurrency
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+
+      - name: Setup Node.js 22
+        uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
+        with:
+          node-version: '22'
+
+      - name: Install isolated PostgreSQL 17 & plpgsql_check from PGDG
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends curl ca-certificates gnupg lsb-release
+          sudo install -d /usr/share/postgresql-common/pgdg
+          sudo curl -o /usr/share/postgresql-common/pgdg/apt.postgresql.org.asc --fail \
+            https://www.postgresql.org/media/keys/ACCC4CF8.asc
+          echo "deb [signed-by=/usr/share/postgresql-common/pgdg/apt.postgresql.org.asc] https://apt.postgresql.org/pub/repos/apt $(lsb_release -cs)-pgdg main" \
+            | sudo tee /etc/apt/sources.list.d/pgdg.list > /dev/null
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends postgresql-17 postgresql-17-plpgsql-check
+
+      - name: Start isolated disposable PostgreSQL 17 cluster (localhost only, zero hosted credentials)
+        run: |
+          PGPASSWORD_LOCAL="$(openssl rand -hex 16)"
+          echo "::add-mask::${PGPASSWORD_LOCAL}"
+          echo "PGPASSWORD=${PGPASSWORD_LOCAL}" >> "$GITHUB_ENV"
+          echo "PGHOST=127.0.0.1" >> "$GITHUB_ENV"
+          echo "PGPORT=54329" >> "$GITHUB_ENV"
+          echo "PGDATABASE=paypulse_ci_validation" >> "$GITHUB_ENV"
+          echo "PGUSER=postgres" >> "$GITHUB_ENV"
+          sudo pg_createcluster 17 paypulse_ci --port=54329 --start -- -A scram-sha-256 --pwfile=<(printf '%s' "${PGPASSWORD_LOCAL}")
+          pg_isready -h 127.0.0.1 -p 54329 -U postgres
+
+      - name: Replay all migrations & run plpgsql_check across all PL/pgSQL functions
+        run: |
+          mkdir -p test-results/ci
+          node scripts/ci/pg17-replay-and-plpgsql-check.mjs \
+            --report-json test-results/ci/pg17-plpgsql-check.json \
+            --report-md test-results/ci/pg17-plpgsql-check.md
+
+      - name: Run WP-A SECURITY DEFINER hardening & pg_temp shadowing regression suite
+        run: node scripts/local-pg17/test-wp-a-search-path-hardening.mjs
+
+      - name: Run WP-B multi-connection PG17 concurrency suite (2x repeated verification)
+        run: |
+          node scripts/local-pg17/test-wp2-concurrency.mjs
+          node scripts/local-pg17/test-wp2-concurrency.mjs
+
+      - name: Publish plpgsql_check summary to GitHub Step Summary
+        if: always()
+        run: |
+          if [ -f test-results/ci/pg17-plpgsql-check.md ]; then
+            cat test-results/ci/pg17-plpgsql-check.md >> "$GITHUB_STEP_SUMMARY"
+          fi
+
+      - name: Upload PostgreSQL 17 plpgsql_check diagnostic artifacts
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: ci-pg17-plpgsql-check-reports
+          path: |
+            test-results/ci/pg17-plpgsql-check.json
+            test-results/ci/pg17-plpgsql-check.md
+          retention-days: 14
