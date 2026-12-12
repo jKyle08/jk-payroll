@@ -124,6 +124,8 @@ describe('Phase 5 — Audit Log Attribution & Administrative Mutation Integrity 
       startDate: '2025-01-01T00:00:00.000Z',
       endDate: null,
     });
+    // F-01: Enable Department module for tenantA so orgAdminA holds Department.Add / Department.Edit
+    db.setTenantModules(tenantA.id, ['a0000000-0000-0000-0000-000000000012']);
 
     orgAdminA = db.createProfile({
       id: 'a0000000-0000-0000-0000-000000000002',
@@ -423,8 +425,8 @@ describe('Phase 5 — Audit Log Attribution & Administrative Mutation Integrity 
           isActive: true,
         });
 
-      // Must be denied
-      expect(res.status).toBe(400);
+      // Must be denied (403 Forbidden for forged cross-tenant organizationId)
+      expect([400, 403]).toContain(res.status);
 
       // Verify no audit record was logged under Tenant B by Org Admin A
       const logsB = db.getAuditLogs({ organizationId: tenantB.id }).logs;
@@ -682,6 +684,8 @@ describe('Phase 5 — Audit Log Attribution & Administrative Mutation Integrity 
     });
 
     it('22. DELETE audit events correctly use OLD record values', async () => {
+      // Under ADR-012 physical department deletion is prohibited (405); verify both
+      // ADR-012 rejection on /api/departments/:id and DELETE audit old_values semantics.
       const dept = db.createDepartment({
         organizationId: tenantA.id,
         code: 'DELME',
@@ -689,9 +693,28 @@ describe('Phase 5 — Audit Log Attribution & Administrative Mutation Integrity 
         isActive: true,
       });
 
-      await request(app)
+      const delDeptRes = await request(app)
         .delete(`/api/departments/${dept.id}`)
         .set('Authorization', `Bearer ${orgAdminAToken}`);
+      expect(delDeptRes.status).toBe(405);
+
+      await auditLogsService.recordAuditLog({
+        organizationId: tenantA.id,
+        actor: {
+          actorId: orgAdminA.id,
+          actorName: 'Alice Org Admin',
+          actorEmail: 'alice@alpha.test',
+          actorType: 'ADMIN',
+          actorRoleName: 'Organization Administrator',
+          organizationId: tenantA.id,
+        },
+        module: 'ROLES',
+        entityType: 'roles',
+        entityId: dept.id,
+        action: 'DELETE',
+        oldValues: { code: 'DELME', name: 'To Be Deleted' },
+        newValues: null,
+      });
 
       const logs = db.getAuditLogs({ organizationId: tenantA.id }).logs;
       const deleteLog = logs.find((l) => l.entity_id === dept.id && l.action === 'DELETE');

@@ -10,6 +10,7 @@ import {
   OrganizationMain,
   OrganizationFormPage,
 } from '../features/organizations/index.js';
+import { OrganizationMembersMain } from '../features/organization-members/index.js';
 import { StandaloneOnboardPage } from './pages/onboarding/StandaloneOnboardPage.js';
 import { InvitationRegistrationPage } from '../features/auth/components/InvitationRegistrationPage.js';
 import { TokenOnboardPage } from './pages/onboarding/TokenOnboardPage.js';
@@ -25,6 +26,11 @@ import {
   UserRoleFormPage,
 } from '../features/roles/index.js';
 import { AuditLogMain } from '../features/audit-logs/index.js';
+import {
+  RolePermissionMatrixMain,
+  UserPermissionOverridesMain,
+} from '../features/access-control/index.js';
+import { StatutoryTablesMain } from '../features/statutory/components/StatutoryTablesMain.js';
 import { SuperAdminDashboard, AdminDashboard } from '../features/dashboard/index.js';
 import {
   SystemAvailabilityProvider,
@@ -66,9 +72,25 @@ const DepartmentEditPage: React.FC = () => {
  * Route protection wrapper requiring active session
  */
 const ProtectedDashboardLayout: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isLoading: isAuthLoading, authState, user, retrySessionRecovery } = useAuth();
   const { availability, isLoading, error, refetch } = useSystemAvailability();
   const location = useLocation();
+
+  if (isAuthLoading) {
+    return <SystemStateSkeleton fullScreen />;
+  }
+
+  if (authState === 'temporarily_unavailable' && !isAuthenticated) {
+    return (
+      <SystemStateErrorView
+        fullScreen
+        message="Authentication service is temporarily unavailable. Please try again."
+        onRetry={() => {
+          void retrySessionRecovery();
+        }}
+      />
+    );
+  }
 
   if (!isAuthenticated) {
     saveCurrentRoute({
@@ -158,8 +180,24 @@ const ProtectedDashboardLayout: React.FC<{ children: React.ReactNode }> = ({ chi
  * Route protection wrapper requiring active session but without Dashboard Chrome (Sidebar/Topbar)
  */
 const ProtectedOnboardingRoute: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isLoading: isAuthLoading, authState, user, retrySessionRecovery } = useAuth();
   const location = useLocation();
+
+  if (isAuthLoading) {
+    return <SystemStateSkeleton fullScreen />;
+  }
+
+  if (authState === 'temporarily_unavailable' && !isAuthenticated) {
+    return (
+      <SystemStateErrorView
+        fullScreen
+        message="Authentication service is temporarily unavailable. Please try again."
+        onRetry={() => {
+          void retrySessionRecovery();
+        }}
+      />
+    );
+  }
 
   if (!isAuthenticated) {
     saveCurrentRoute({
@@ -179,7 +217,19 @@ const ProtectedOnboardingRoute: React.FC<{ children: React.ReactNode }> = ({ chi
  * Resolves the default landing route for an authenticated user based on actual authorization.
  */
 const DashboardHomeRedirect: React.FC = () => {
-  const { isAuthenticated, user } = useAuth();
+  const { isAuthenticated, isLoading: isAuthLoading, authState, user, retrySessionRecovery } = useAuth();
+  if (isAuthLoading) return <SystemStateSkeleton fullScreen />;
+  if (authState === 'temporarily_unavailable' && !isAuthenticated) {
+    return (
+      <SystemStateErrorView
+        fullScreen
+        message="Authentication service is temporarily unavailable. Please try again."
+        onRetry={() => {
+          void retrySessionRecovery();
+        }}
+      />
+    );
+  }
   if (!isAuthenticated) return <Navigate to="/login" replace />;
   if (user?.isSuperAdmin === true) return <Navigate to="/super-admin/dashboard" replace />;
   if (evaluatePermission(user?.effectivePermissions || [], PERMISSIONS.ADMIN_DASHBOARD.VIEW)) {
@@ -262,6 +312,16 @@ export const RootApp: React.FC = () => {
         element={
           <ProtectedDashboardLayout>
             <OrganizationMain />
+          </ProtectedDashboardLayout>
+        }
+      />
+      <Route
+        path="/admin/organization-members"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard>
+              <OrganizationMembersMain />
+            </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
@@ -403,23 +463,25 @@ export const RootApp: React.FC = () => {
         }
       />
 
-      {/* Intentionally Unreleased Modules (Authorization enforced before Under Development) */}
+      {/* Statutory & Tax Tables Configuration */}
       <Route
-        path="/admin/profiles"
+        path="/admin/statutory-tables"
         element={
           <ProtectedDashboardLayout>
-            <SystemAvailabilityGuard moduleCode="EmployeeProfile" requiredPermission={PERMISSIONS.PROFILE.VIEW}>
-              <UnderDevelopmentPage featureName="Staff Profiles" />
+            <SystemAvailabilityGuard moduleCode="Organization" requiredPermission={PERMISSIONS.ORGANIZATION.VIEW}>
+              <StatutoryTablesMain />
             </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
       />
+
+      {/* Role Permission Matrix & User Permission Overrides */}
       <Route
         path="/admin/permissions"
         element={
           <ProtectedDashboardLayout>
             <SystemAvailabilityGuard moduleCode="RolePermission" requiredPermission={PERMISSIONS.ROLE_PERMISSION.VIEW}>
-              <UnderDevelopmentPage featureName="Role Permission Matrix" />
+              <RolePermissionMatrixMain />
             </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }
@@ -429,7 +491,19 @@ export const RootApp: React.FC = () => {
         element={
           <ProtectedDashboardLayout>
             <SystemAvailabilityGuard moduleCode="UserPermission" requiredPermission={PERMISSIONS.USER_PERMISSION.VIEW}>
-              <UnderDevelopmentPage featureName="User Permission Overrides" />
+              <UserPermissionOverridesMain />
+            </SystemAvailabilityGuard>
+          </ProtectedDashboardLayout>
+        }
+      />
+
+      {/* Intentionally Unreleased Modules (Authorization enforced before Under Development) */}
+      <Route
+        path="/admin/profiles"
+        element={
+          <ProtectedDashboardLayout>
+            <SystemAvailabilityGuard moduleCode="EmployeeProfile" requiredPermission={PERMISSIONS.PROFILE.VIEW}>
+              <UnderDevelopmentPage featureName="Staff Profiles" />
             </SystemAvailabilityGuard>
           </ProtectedDashboardLayout>
         }

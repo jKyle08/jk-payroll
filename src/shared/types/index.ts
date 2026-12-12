@@ -45,6 +45,10 @@ export interface OrganizationMember {
   departmentId?: string | null;
   isOwner: boolean;
   isActive: boolean;
+  authVersion?: number;
+  deactivatedAt?: Date | string | null;
+  deactivatedBy?: string | null;
+  deactivationReason?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -61,6 +65,9 @@ export interface Department {
   depth: number;
   treePath?: string;
   isActive: boolean;
+  deactivatedAt?: string | null;
+  deactivatedBy?: string | null;
+  deactivationReason?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -122,6 +129,7 @@ export interface UserPermission {
   tenantId: string;
   userId: string;
   moduleActionId: string;
+  effect?: 'GRANT' | 'DENY';
   grantedAt: Date;
 }
 
@@ -269,6 +277,7 @@ export interface AuthUserContext {
   isTenantAdmin: boolean; // Backward compatibility alias
   isSuperAdmin: boolean;
   isActive: boolean;
+  authVersion?: number;
 }
 
 declare global {

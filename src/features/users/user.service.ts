@@ -27,6 +27,11 @@ export class UserService {
       if (!dept || deptOrg !== tenantId) {
         throw new Error(`Department ${data.departmentId} does not belong to organization ${tenantId}`);
       }
+      if (!dept.isActive || !db.isDepartmentLineageActive(tenantId, data.departmentId)) {
+        throw new Error(
+          `Department ${data.departmentId} is inactive or belongs to an inactive ancestor lineage and cannot be assigned`
+        );
+      }
     }
 
     return db.createProfile({

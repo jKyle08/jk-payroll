@@ -36,6 +36,9 @@ export const SystemAvailabilityProvider: React.FC<{ children: React.ReactNode }>
     }
 
     let cancelled = false;
+    // P5.6A.4: Immediately clear previous organization's cached availability so stale
+    // org modules/metadata can never bleed into the newly active organization.
+    setAvailability(null);
     setIsLoading(true);
     setError(null);
 

@@ -46,6 +46,15 @@ export const VALID_AUDIT_EVENT_CODES = new Set<string>([
   'APPLICATION_AUDIT_EVENT',
   'PLATFORM_SECURITY_EVENT',
   'DIRECT_DML_MUTATION',
+  'STATUTORY_RULE_CUSTOMIZED',
+  'STATUTORY_RULE_CREATED',
+  'STATUTORY_RULE_UPDATED',
+  'STATUTORY_RULE_VERSIONED',
+  'STATUTORY_RULE_STATUS_CHANGED',
+  'STATUTORY_BRACKETS_UPDATED',
+  'STATUTORY_BRACKETS_IMPORTED',
+  'STATUTORY_ELIGIBILITY_UPDATED',
+  'STATUTORY_LINES_FINALIZED',
 ]);
 
 export const AUDIT_METADATA_LIMITS = {
@@ -555,12 +564,15 @@ export class AuditLogsService {
       | 'UPDATE_ORG'
       | 'UPDATE_ORG_SETTINGS'
       | 'SUSPEND_ORG'
+      | 'REACTIVATE_ORG'
       | 'DELETE_ORG'
       | 'SET_ORG_MODULES'
       | 'CREATE_LEGAL_ENTITY'
       | 'UPDATE_LEGAL_ENTITY'
+      | 'DELETE_LEGAL_ENTITY'
       | 'UPSERT_STATUTORY_REG'
-      | 'UPDATE_STATUTORY_REG';
+      | 'UPDATE_STATUTORY_REG'
+      | 'DELETE_STATUTORY_REG';
     organizationId: string;
     payload: Record<string, any>;
     audit: RecordAuditLogInput;
@@ -686,6 +698,167 @@ export class AuditLogsService {
 
     db.createAuditLog(auditEntry);
     return { mode, auditEntry };
+  }
+
+  /**
+   * Module 2 (ADR-012 + WP3 Strategy A): Atomically executes a persistent department
+   * PostgreSQL mutation (CREATE_DEPT, UPDATE_DEPT, DEACTIVATE_DEPT, REACTIVATE_DEPT)
+   * AND canonical rpc_record_application_audit_event() inside ONE PostgreSQL transaction
+   * via public.rpc_execute_audited_department_mutation().
+   *
+   * If the RPC fails, PostgreSQL rolls back BOTH the department mutation and audit write.
+   */
+  public async executeAuditedDepartmentMutation(params: {
+    operation: 'CREATE_DEPT' | 'UPDATE_DEPT' | 'DEACTIVATE_DEPT' | 'REACTIVATE_DEPT';
+    organizationId: string;
+    payload: Record<string, any>;
+    audit: RecordAuditLogInput;
+  }): Promise<{ mode: 'atomic_pg' | 'offline'; auditEntry: AuditLogEntry; departmentRow?: Record<string, any> }> {
+    const input = params.audit;
+    const actor = input.actor;
+    const actorId = actor ? actor.actorId : null;
+    const actorName = actor ? actor.actorName : 'System / Automated';
+    const actorEmail = actor ? actor.actorEmail : null;
+    const actorType: AuditActorType = actor ? actor.actorType : 'SYSTEM';
+    const actorRoleName = actor ? (actor.actorRoleName || null) : 'System / Automated';
+    const actorDepartmentName = actor ? (actor.actorDepartmentName || null) : null;
+
+    if (isNilUuid(params.organizationId) || isNilUuid(input.organizationId)) {
+      throw new AuditValidationError(
+        'Sentinel nil UUID is prohibited for organizationId; pass null for platform-level events'
+      );
+    }
+
+    const organizationId: string | null =
+      input.organizationId !== undefined ? input.organizationId : params.organizationId;
+
+    const eventCode = resolveAuditEventCode(input, organizationId);
+
+    if (organizationId === null && eventCode !== 'PLATFORM_SECURITY_EVENT') {
+      throw new AuditValidationError(
+        `organizationId is required for non-platform audit event_code: "${eventCode}"`,
+        'MISSING_AUDIT_ORGANIZATION_ID'
+      );
+    }
+
+    const sanitizedOldValues = sanitizeAuditMetadata(input.oldValues, 'old_values');
+    const sanitizedNewValues = sanitizeAuditMetadata(input.newValues, 'new_values');
+    const ipAddress = actor?.ipAddress !== undefined ? actor.ipAddress : (input.ipAddress || null);
+    const userAgent = actor?.userAgent !== undefined ? actor.userAgent : (input.userAgent || null);
+
+    let auditId: string = crypto.randomUUID();
+    let mode: 'atomic_pg' | 'offline' = 'offline';
+    let departmentRow: Record<string, any> | undefined;
+    const createdAt = new Date().toISOString();
+
+    let supabase: ReturnType<typeof getSupabaseClient> | null = null;
+    try {
+      supabase = getSupabaseClient();
+    } catch (err: any) {
+      const isOfflineIsolation =
+        process.env.NODE_ENV !== 'production' &&
+        typeof err?.message === 'string' &&
+        err.message.includes('Offline Test Isolation Error');
+      if (!isOfflineIsolation) {
+        throw new AuditPersistenceError('Audit database client unavailable', 'AUDIT_SERVICE_UNAVAILABLE');
+      }
+      supabase = null;
+    }
+
+    if (supabase) {
+      const hasRpcMethod = typeof (supabase as any).rpc === 'function';
+      if (!hasRpcMethod) {
+        const isOfflineTest =
+          process.env.NODE_ENV !== 'production' &&
+          (process.env.NODE_ENV === 'test' || process.env.VITEST === 'true');
+        if (!isOfflineTest) {
+          throw new AuditPersistenceError('Audit RPC interface is unavailable', 'AUDIT_RPC_UNAVAILABLE');
+        }
+      } else {
+        const { data, error } = await supabase.rpc('rpc_execute_audited_department_mutation', {
+          p_operation: params.operation,
+          p_organization_id: params.organizationId,
+          p_actor_id: actorId,
+          p_payload: params.payload,
+          p_audit_module: input.module,
+          p_entity_type: input.entityType,
+          p_entity_id: input.entityId,
+          p_audit_action: input.action,
+          p_event_code: eventCode,
+          p_old_values: sanitizedOldValues,
+          p_new_values: sanitizedNewValues,
+          p_client_ip: ipAddress,
+          p_user_agent: userAgent,
+        });
+
+        if (error) {
+          const pgCode = String(error.code || '');
+          if (pgCode === '42501') {
+            const err: any = new Error(error.message || 'Forbidden department operation');
+            err.statusCode = 403;
+            err.code = 'DEPARTMENT_FORBIDDEN';
+            throw err;
+          }
+          if (pgCode === 'P0002') {
+            const err: any = new Error(error.message || 'Department not found');
+            err.statusCode = 404;
+            err.code = 'DEPARTMENT_NOT_FOUND';
+            throw err;
+          }
+          if (pgCode === '23505') {
+            const err: any = new Error(error.message || 'Department code already exists in organization');
+            err.statusCode = 409;
+            err.code = 'DEPARTMENT_CODE_CONFLICT';
+            throw err;
+          }
+          if (pgCode === '22023' || pgCode === '23503' || pgCode === '23514') {
+            const err: any = new Error(error.message || 'Invalid department hierarchy or lifecycle operation');
+            err.statusCode = 400;
+            err.code = 'DEPARTMENT_VALIDATION_ERROR';
+            throw err;
+          }
+          throw new AuditPersistenceError(
+            error.message || 'Atomic department mutation and audit persistence failed',
+            error.code || 'AUDIT_RPC_FAILED'
+          );
+        }
+
+        mode = 'atomic_pg';
+        const returnedAuditId = (data as any)?.auditId;
+        if (typeof returnedAuditId === 'string' && returnedAuditId.trim().length > 0) {
+          auditId = returnedAuditId.trim();
+        }
+        if ((data as any)?.department && typeof (data as any).department === 'object') {
+          departmentRow = (data as any).department;
+        }
+      }
+    }
+
+    const auditEntry: AuditLogEntry = {
+      id: auditId,
+      organization_id: organizationId,
+      actor_id: actorId,
+      actor_name: actorName,
+      actor_email: actorEmail,
+      actor_type: actorType,
+      actor_role_name: actorRoleName,
+      actor_department_name: actorDepartmentName,
+      module_id: input.module,
+      entity_type: input.entityType,
+      entity_id: input.entityId,
+      resource_type: input.entityType,
+      resource_id: input.entityId,
+      action: input.action,
+      event_code: eventCode,
+      old_values: sanitizedOldValues,
+      new_values: sanitizedNewValues,
+      ip_address: ipAddress,
+      user_agent: userAgent,
+      created_at: createdAt,
+    };
+
+    db.createAuditLog(auditEntry);
+    return { mode, auditEntry, departmentRow };
   }
 
   /**

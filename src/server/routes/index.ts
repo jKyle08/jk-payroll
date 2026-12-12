@@ -6,12 +6,14 @@
 import { Router } from 'express';
 import { authRoutes } from '../../features/auth/auth.routes.js';
 import { organizationRoutes } from '../../features/organizations/organization.routes.js';
+import { organizationMemberRoutes } from '../../features/organization-members/organization-member.routes.js';
 import { departmentRoutes } from '../../features/departments/department.routes.js';
 import { roleRoutes } from '../../features/roles/role.routes.js';
 import { userRoleRoutes } from '../../features/roles/user-role.routes.js';
 import { userRoutes } from '../../features/users/user.routes.js';
 import { leaveRoutes } from '../../features/leave-management/leave.routes.js';
 import { payrollRoutes } from '../../features/payroll/payroll.routes.js';
+import { statutoryRoutes } from '../../features/statutory/statutory.routes.js';
 import { accessControlRoutes } from '../../features/access-control/access-control.routes.js';
 import { auditLogsRoutes } from '../../features/audit-logs/audit-logs.routes.js';
 import {
@@ -43,12 +45,14 @@ apiRouter.get('/statutory-identifiers/definitions', authMiddleware, (req, res) =
 // ------------------------------------------------------------------------------
 apiRouter.use('/auth', authRoutes);
 apiRouter.use('/organizations', organizationRoutes);
+apiRouter.use('/organization-members', organizationMemberRoutes);
 apiRouter.use('/departments', departmentRoutes);
 apiRouter.use('/roles', roleRoutes);
 apiRouter.use('/user-roles', userRoleRoutes);
 apiRouter.use('/users', userRoutes);
 apiRouter.use('/leaves', leaveRoutes);
 apiRouter.use('/payroll', payrollRoutes);
+apiRouter.use('/statutory', statutoryRoutes);
 apiRouter.use('/access-control', accessControlRoutes);
 apiRouter.use('/audit-logs', auditLogsRoutes);
 apiRouter.use('/audits', auditLogsRoutes);

@@ -634,12 +634,8 @@ describe('Phase 1 — Critical Security Fixes Regression Suite', () => {
         .get(`/api/departments/tree?organizationId=${tenantB.id}`)
         .set('Authorization', `Bearer ${tenantAdminAToken}`);
 
-      expect(res.status).toBe(200);
-      // Must be scoped to Tenant A
-      expect(res.body.tenantId).toBe(tenantA.id);
-      if (res.body.departmentTree.length > 0) {
-        expect(res.body.departmentTree[0].organizationId).toBe(tenantA.id);
-      }
+      // Fail-closed: forged cross-tenant organizationId query is rejected with 403
+      expect(res.status).toBe(403);
     });
 
     it('Super Admin can access authorized departments across tenants', async () => {

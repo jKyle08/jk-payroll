@@ -61,7 +61,7 @@ describe('Unit 1 & Unit 2 — PostgreSQL 18.7 (PGlite) Compilation & Behavioral 
       INSERT INTO public.departments (id, organization_id, parent_department_id, code, name, is_active) VALUES
         ('${DEPT_ROOT}', '${ORG_A}', NULL, 'ROOT', 'Root Dept', true),
         ('${DEPT_CHILD}', '${ORG_A}', '${DEPT_ROOT}', 'CHLD', 'Child Dept', true),
-        ('${DEPT_INACTIVE_PARENT}', '${ORG_A}', '${DEPT_ROOT}', 'INP', 'Inactive Parent', false),
+        ('${DEPT_INACTIVE_PARENT}', '${ORG_A}', '${DEPT_ROOT}', 'INP', 'Inactive Parent', true),
         ('${DEPT_UNDER_INACTIVE}', '${ORG_A}', '${DEPT_INACTIVE_PARENT}', 'UI', 'Under Inactive', true);
 
       INSERT INTO public.profiles (id, organization_id, department_id, full_name, email, is_super_admin, is_organization_admin, is_active) VALUES
@@ -109,6 +109,9 @@ describe('Unit 1 & Unit 2 — PostgreSQL 18.7 (PGlite) Compilation & Behavioral 
         ('${ORG_A}', '${U_ADMIN_ROLE_ASSIGNER}', '${R_MANAGER}'),
         ('${ORG_A}', '${U_TARGET}', '${R_STAFF}'),
         ('${ORG_A}', '${U_INACTIVE_ANC}', '${R_STAFF}');
+
+      -- ADR-012 realistic lifecycle: deactivate parent AFTER child and member already exist
+      UPDATE public.departments SET is_active = false WHERE id = '${DEPT_INACTIVE_PARENT}';
 
       -- Seed onboarding invitation for U_ONBOARD (also tests Unit 2 onboarding claim flow)
       INSERT INTO public.organization_onboarding_invitations (token_hash, invited_email, expires_at, created_by)

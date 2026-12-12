@@ -37,8 +37,22 @@ export class DataScopingService {
       return tenantRecords;
     }
 
-    // If user has no department, they can only access 'Self'
-    if (!user.departmentId) {
+    // If user has no department or department is not active in the selected org, restrict to 'Self'
+    if (!user.tenantId || !user.departmentId) {
+      return tenantRecords.filter((r) => r.userId === user.userId);
+    }
+
+    try {
+      const activeDept = db.getDepartmentById(user.departmentId);
+      if (
+        !activeDept ||
+        (activeDept.organizationId || activeDept.tenantId) !== user.tenantId ||
+        activeDept.isActive !== true ||
+        !db.isDepartmentLineageActive(user.tenantId, user.departmentId)
+      ) {
+        return tenantRecords.filter((r) => r.userId === user.userId);
+      }
+    } catch {
       return tenantRecords.filter((r) => r.userId === user.userId);
     }
 
@@ -64,24 +78,49 @@ export class DataScopingService {
 
   /**
    * Returns an array of accessible department IDs for a given scope.
+   * P1-REV-01: Enforces valid organization context, same-organization ownership,
+   * active department status, and full active ancestor lineage (failing closed to []).
    */
   public getScopedDepartmentIds(user: AuthUserContext, scope: DataScope): string[] {
-    if (!user.departmentId) {
+    const organizationId = user.organizationId || user.tenantId;
+    if (!organizationId || !user.departmentId) {
       return [];
     }
 
-    if (scope === 'SubDepartment') {
-      return [user.departmentId];
-    }
-
-    if (scope === 'EntireDepartment') {
-      const subTree = db.getDepartmentSubTree(user.tenantId, user.departmentId);
-      return subTree.map((d) => d.id);
-    }
-
     if (scope === 'Tenant') {
-      const allDepts = db.getDepartmentsByTenant(user.tenantId);
-      return allDepts.map((d) => d.id);
+      try {
+        const allDepts = db.getDepartmentsByTenant(organizationId);
+        return allDepts
+          .filter((d) => d.isActive === true && db.isDepartmentLineageActive(organizationId, d.id))
+          .map((d) => d.id);
+      } catch {
+        return [];
+      }
+    }
+
+    if (scope === 'SubDepartment' || scope === 'EntireDepartment') {
+      try {
+        const dept = db.getDepartmentById(user.departmentId);
+        if (
+          !dept ||
+          (dept.organizationId || dept.tenantId) !== organizationId ||
+          dept.isActive !== true ||
+          !db.isDepartmentLineageActive(organizationId, user.departmentId)
+        ) {
+          return [];
+        }
+
+        if (scope === 'SubDepartment') {
+          return [user.departmentId];
+        }
+
+        const subTree = db.getDepartmentSubTree(organizationId, user.departmentId);
+        return subTree
+          .filter((d) => d.isActive === true && db.isDepartmentLineageActive(organizationId, d.id))
+          .map((d) => d.id);
+      } catch {
+        return [];
+      }
     }
 
     return [];

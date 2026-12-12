@@ -76,6 +76,8 @@ export const MODULE_RELEASE_REGISTRY: Readonly<
   Department: { status: 'RELEASED', displayName: 'Departments' },
   Role: { status: 'RELEASED', displayName: 'Role Management' },
   UserRole: { status: 'RELEASED', displayName: 'User Role Assignment' },
+  RolePermission: { status: 'RELEASED', displayName: 'Role Permission Matrix' },
+  UserPermission: { status: 'RELEASED', displayName: 'User Permission Overrides' },
   AuditLogs: { status: 'RELEASED', displayName: 'Audit Logs' },
   EmployeeProfile: {
     status: 'UNDER_DEVELOPMENT',
@@ -86,16 +88,6 @@ export const MODULE_RELEASE_REGISTRY: Readonly<
     status: 'UNDER_DEVELOPMENT',
     displayName: 'Staff Profiles',
     announcement: 'Staff directory and profile management is currently in active development.',
-  },
-  RolePermission: {
-    status: 'UNDER_DEVELOPMENT',
-    displayName: 'Role Permission Matrix',
-    announcement: 'Standalone matrix management is being finalized. Manage role permissions via Role Management.',
-  },
-  UserPermission: {
-    status: 'UNDER_DEVELOPMENT',
-    displayName: 'User Permission Overrides',
-    announcement: 'Direct per-user permission overrides UI is currently being developed.',
   },
   PayrollProcessing: {
     status: 'UNDER_DEVELOPMENT',

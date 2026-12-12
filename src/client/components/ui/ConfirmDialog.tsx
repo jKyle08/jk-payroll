@@ -6,9 +6,10 @@
 // ==============================================================================
 
 import React, { useEffect, useCallback, useRef, useId } from 'react';
+import { createPortal } from 'react-dom';
 import { AlertTriangle, Info, X } from 'lucide-react';
 import { Button } from './Button.js';
-import { registerModal } from './modal-inert.js';
+import { isTopModal, registerModal } from './modal-inert.js';
 
 export interface ConfirmDialogProps {
   isOpen: boolean;
@@ -69,11 +70,17 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       }
     }, 50);
 
-    // 4. Focus trapping & Escape key listener
+    // 4. Focus trapping & Escape key listener (strictly topmost modal only)
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !isLoading) {
+      if (!isTopModal(dialogId)) {
+        return;
+      }
+
+      if (e.key === 'Escape') {
         e.preventDefault();
-        onClose();
+        if (!isLoading) {
+          onClose();
+        }
         return;
       }
 
@@ -121,7 +128,7 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
 
   if (!isOpen) return null;
 
-  return (
+  const dialogContent = (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center p-4 sm:p-6"
       role="dialog"
@@ -216,6 +223,14 @@ export const ConfirmDialog: React.FC<ConfirmDialogProps> = ({
       </div>
     </div>
   );
+
+  // Portal outside #root in browser environments so modal-inert.ts isolates
+  // background application content without marking the active dialog inert.
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(dialogContent, document.body);
+  }
+
+  return dialogContent;
 };
 
 export default ConfirmDialog;

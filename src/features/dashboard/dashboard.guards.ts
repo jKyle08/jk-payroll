@@ -71,11 +71,16 @@ export function resolveOrganizationScope(req: Request): OrganizationScope {
   const user = req.user!;
   const organizationId = req.organization!.id;
   const organizationWide = Boolean(user.isOrganizationOwner || user.isOrganizationAdmin);
-  const departmentId =
-    db.getOrganizationMember(organizationId, user.userId)?.departmentId ?? user.departmentId ?? null;
+  // P1-05 / OM-HIGH-07: user.departmentId is strictly membership-sourced (never profiles.department_id)
+  const member = db.getOrganizationMember(organizationId, user.userId);
+  const departmentId = member ? (member.departmentId ?? null) : (user.departmentId ?? null);
   const department = departmentId ? db.getDepartmentById(departmentId) : undefined;
   const validDepartment =
-    department && (department.organizationId || department.tenantId) === organizationId ? department : undefined;
+    department &&
+    (department.organizationId || department.tenantId) === organizationId &&
+    db.isDepartmentLineageActive(organizationId, department.id)
+      ? department
+      : undefined;
 
   if (organizationWide) {
     return { organizationId, departmentIds: null, departmentName: validDepartment?.name ?? null };

@@ -41,6 +41,10 @@ export interface AppSidebarProps {
   onModuleSearch?: (query: string) => void;
   roleName?: string;
   isSuperAdmin?: boolean;
+  isTenantAdmin?: boolean;
+  canSwitchOrganization?: boolean;
+  hasOrganizationContext?: boolean;
+  isAuthLoading?: boolean;
   hasAllocatedModules?: boolean;
   moduleStatuses?: Record<string, ModuleAvailabilityEntry>;
 }
@@ -69,6 +73,10 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onModuleSearch,
   roleName,
   isSuperAdmin = false,
+  isTenantAdmin,
+  canSwitchOrganization,
+  hasOrganizationContext,
+  isAuthLoading = false,
   hasAllocatedModules,
   moduleStatuses,
 }) => {
@@ -107,18 +115,39 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     userPermissions?.includes('SUPER_ADMIN')
   );
 
+  const resolvedIsTenantAdmin = Boolean(
+    isTenantAdmin !== undefined ? isTenantAdmin : !isSuper && roleName === 'Tenant Admin'
+  );
+  const resolvedHasOrgContext =
+    hasOrganizationContext !== undefined
+      ? hasOrganizationContext
+      : Boolean(user?.tenantId && user.tenantId.trim());
+
   // Filter flattened sections by user permissions, organization allocated modules, and module search query
   const visibleSections = useMemo(
     () =>
       filterNavSections(FLATTENED_NAV_SECTIONS, {
         isSuper,
+        isTenantAdmin: resolvedIsTenantAdmin,
+        hasOrganizationContext: resolvedHasOrgContext,
+        isAuthLoading,
         hasPermission,
         allocatedModules: activeOrg.modules,
         hasAllocatedModules,
         moduleStatuses,
         searchQuery,
       }),
-    [hasPermission, searchQuery, isSuper, activeOrg.modules, hasAllocatedModules, moduleStatuses]
+    [
+      hasPermission,
+      searchQuery,
+      isSuper,
+      resolvedIsTenantAdmin,
+      resolvedHasOrgContext,
+      isAuthLoading,
+      activeOrg.modules,
+      hasAllocatedModules,
+      moduleStatuses,
+    ]
   );
 
   return (
@@ -191,9 +220,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           {/* B. WORKSPACE / ORGANIZATION SWITCHER & MODULE SEARCH               */}
           {/* ================================================================== */}
           <div className="p-3 border-b border-[#E5E7EB] dark:border-white/10 bg-white dark:bg-[#121620] space-y-2 flex-shrink-0">
-            {/* Interactive Organization Switcher (Super Admin) vs Static Badge */}
+            {/* Interactive Organization Switcher (Super Admin or multi-org member) vs Static Badge */}
             {isCollapsed ? (
-              isSuper ? (
+              (canSwitchOrganization ?? isSuper) ? (
                 <button
                   type="button"
                   onClick={onSwitchOrganization}
@@ -216,7 +245,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   </div>
                 </div>
               )
-            ) : isSuper ? (
+            ) : (canSwitchOrganization ?? isSuper) ? (
               <button
                 type="button"
                 onClick={onSwitchOrganization}

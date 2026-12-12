@@ -3,7 +3,18 @@
 // File: src/features/access-control/types.ts
 // ==============================================================================
 
-export type ActionType = 'View' | 'Add' | 'Edit' | 'Delete' | 'Approval.Create';
+export type ActionType =
+  | 'View'
+  | 'Add'
+  | 'Edit'
+  | 'Delete'
+  | 'Approval.Create'
+  | 'Approve'
+  | 'Deactivate'
+  | 'Reactivate'
+  | (string & {});
+
+export type PermissionOverrideEffect = 'GRANT' | 'DENY';
 
 export interface ModuleActionItem {
   id: string;
@@ -20,7 +31,8 @@ export type ModuleCategory =
   | 'Reports'
   | 'Payroll'
   | 'Administration'
-  | 'Platform';
+  | 'Platform'
+  | (string & {});
 
 export interface ModuleData {
   id: string;
@@ -28,8 +40,59 @@ export interface ModuleData {
   name: string;
   category: ModuleCategory;
   isActive: boolean;
+  isDepartmentEligible?: boolean;
   actions?: ModuleActionItem[];
   createdAt?: string | Date;
+}
+
+export interface RolePermissionMatrixData {
+  roleId: string;
+  roleName: string;
+  roleCode?: string;
+  roleType?: 'SYSTEM' | 'CUSTOM';
+  organizationId?: string | null;
+  isMutable?: boolean;
+  modules: ModuleData[];
+  grantedActionIds: string[];
+}
+
+export interface UserPermissionOverrideEntry {
+  moduleActionId: string;
+  effect: PermissionOverrideEffect;
+}
+
+export interface UserOverrideMemberSummary {
+  userId: string;
+  fullName: string;
+  email: string;
+  departmentId: string | null;
+  departmentName: string | null;
+  roleId: string | null;
+  roleName: string | null;
+  roleCode: string | null;
+  isOwner: boolean;
+  overrideCount: number;
+  grantCount: number;
+  denyCount: number;
+}
+
+export interface UserPermissionOverridesDetail {
+  user: {
+    userId: string;
+    fullName: string;
+    email: string;
+    departmentId: string | null;
+    departmentName: string | null;
+    roleId: string | null;
+    roleName: string | null;
+    roleCode: string | null;
+    isOwner: boolean;
+  };
+  organizationId: string;
+  modules: ModuleData[];
+  roleGrantedActionIds: string[];
+  overrides: UserPermissionOverrideEntry[];
+  effectivePermissions: string[];
 }
 
 export interface PermissionState {

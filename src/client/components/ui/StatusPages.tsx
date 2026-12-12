@@ -8,6 +8,7 @@ import React from 'react';
 import { useNavigate } from 'react-router-dom';
 import { ShieldAlert, Wrench, ArrowLeft, LogIn, RefreshCw, Mail, Clock, Layers } from 'lucide-react';
 import { Button } from './Button.js';
+import { authSessionManager } from '../../core/auth/AuthSessionManager.js';
 import type { MaintenanceScope } from '../../../features/system-state/types.js';
 
 export interface StatusLayoutProps {
@@ -73,8 +74,7 @@ export const StatusLayout: React.FC<StatusLayoutProps> = ({
 export const UnauthorizedPage: React.FC = () => {
   const navigate = useNavigate();
   const handleLogin = () => {
-    localStorage.removeItem('token');
-    localStorage.removeItem('currentUser');
+    authSessionManager.clearSession();
     window.location.href = '/login';
   };
   return (

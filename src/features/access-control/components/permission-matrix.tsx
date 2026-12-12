@@ -29,6 +29,7 @@ export interface PermissionMatrixProps {
   modules: ModuleData[];
   initialGrantedActionIds: string[];
   isCustomUserOverride?: boolean;
+  readOnly?: boolean;
   onSave: (grantedActionIds: string[]) => void | Promise<void>;
   onResetToRoleDefault?: () => void | Promise<void>;
 }
@@ -47,6 +48,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
   modules,
   initialGrantedActionIds = [],
   isCustomUserOverride = false,
+  readOnly = false,
   onSave,
   onResetToRoleDefault,
 }) => {
@@ -108,6 +110,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
 
   // Toggle single action checkbox
   const handleToggleAction = (module: ModuleData, actionItem: ModuleActionItem) => {
+    if (readOnly) return;
     const next = new Set(selectedIds);
     const viewItem = module.actions?.find((a) => a.action === 'View');
 
@@ -251,6 +254,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
           </div>
 
           {/* Action Buttons */}
+          {!readOnly && (
           <div className="flex items-center space-x-3">
             {isCustomUserOverride && onResetToRoleDefault && (
               <Button
@@ -276,6 +280,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
               <span>{isSaving ? 'Saving...' : 'Save Matrix'}</span>
             </Button>
           </div>
+          )}
         </div>
 
         {/* Status Alerts */}
@@ -395,7 +400,11 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
 
                       {/* Action Checkbox Columns */}
                       {ACTION_COLUMNS.map((col) => {
-                        const actionItem = mod.actions?.find((a) => a.action === col.type);
+                        const actionItem = mod.actions?.find(
+                          (a) =>
+                            a.action === col.type ||
+                            (col.type === 'Approval.Create' && a.action === 'Approve')
+                        );
 
                         if (!actionItem) {
                           return (
@@ -415,7 +424,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
                             <div className="inline-flex flex-col items-center group relative">
                               <button
                                 type="button"
-                                disabled={isLocked}
+                                disabled={readOnly || isLocked}
                                 onClick={() => handleToggleAction(mod, actionItem)}
                                 aria-label={`${col.label} for ${mod.name}`}
                                 className={`w-8 h-8 rounded-lg flex items-center justify-center transition-all ${
@@ -454,6 +463,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
 
                       {/* Quick Actions (3-Dots Menu) */}
                       <td className="py-4 px-4 text-right">
+                        {!readOnly && (
                         <TableActionMenu
                           actions={[
                             {
@@ -471,6 +481,7 @@ export const PermissionMatrix: React.FC<PermissionMatrixProps> = ({
                           ]}
                           title="Module Actions"
                         />
+                        )}
                       </td>
                     </tr>
                   );

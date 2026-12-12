@@ -1327,6 +1327,7 @@ export class DatabaseRepository {
   // DEPARTMENT OPERATIONS (Recursive Hierarchy)
   // ----------------------------------------------------------------------------
   public createDepartment(data: {
+    id?: string;
     organizationId?: string;
     tenantId?: string;
     parentDepartmentId?: string | null;
@@ -1381,7 +1382,7 @@ export class DatabaseRepository {
     }
 
     const dept: Department = {
-      id: randomUUID(),
+      id: data.id || randomUUID(),
       organizationId: orgId,
       tenantId: orgId,
       parentDepartmentId: data.parentDepartmentId || null,
@@ -1533,9 +1534,12 @@ export class DatabaseRepository {
   }
 
   /**
-   * ON DELETE RESTRICT: Prevents deleting a department if it has child sub-departments
+   * @deprecated Test-only fixture cleanup helper. Physical deletion is prohibited under ADR-012.
    */
   public deleteDepartment(id: string): boolean {
+    if (process.env.NODE_ENV === 'production') {
+      throw new Error('Physical deletion of departments is prohibited under ADR-012');
+    }
     const dept = this.departments.get(id);
     if (!dept) return false;
 
@@ -1555,6 +1559,25 @@ export class DatabaseRepository {
     }
 
     return this.departments.delete(id);
+  }
+
+  /**
+   * Validates that a department and its complete ancestor lineage up to root
+   * are active and belong to organizationId (mirrors private.get_valid_active_department_lineage).
+   */
+  public isDepartmentLineageActive(organizationId: string, departmentId: string): boolean {
+    const visited = new Set<string>();
+    let currentId: string | null = departmentId;
+    while (currentId) {
+      if (visited.has(currentId)) return false;
+      visited.add(currentId);
+      const node = this.departments.get(currentId);
+      if (!node) return false;
+      const nodeOrg = node.organizationId || node.tenantId;
+      if (nodeOrg !== organizationId || !node.isActive) return false;
+      currentId = node.parentDepartmentId;
+    }
+    return visited.size > 0;
   }
 
   public getDepartmentById(id: string): Department | undefined {
@@ -1750,6 +1773,56 @@ export class DatabaseRepository {
     return Array.from(this.organizationMembers.values()).filter((m) => m.userId === userId);
   }
 
+  public getOrganizationMembersByUser(userId: string): OrganizationMember[] {
+    return this.listOrganizationMembers(userId);
+  }
+
+  /**
+   * P1-03 / OM-HIGH-03: Resolves whether a user holds an active ORG_ADMIN role assignment
+   * in the target organization based on authoritative organization_members + user_roles + roles.
+   * Never treats stale profiles.isTenantAdmin as authoritative on its own.
+   */
+  public hasActiveOrganizationAdminRole(organizationId: string, userId: string): boolean {
+    const member = this.getOrganizationMember(organizationId, userId);
+    if (!member || member.isActive === false) {
+      return false;
+    }
+
+    const isOrgAdminCode = (code?: string | null): boolean => {
+      if (!code) return false;
+      const normalized = code.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      return normalized === 'ORGADMIN' || normalized === 'ORGANIZATIONADMIN';
+    };
+
+    const userRolesForOrg = Array.from(this.userRoles.values()).filter(
+      (ur) => ur.tenantId === organizationId && ur.userId === userId
+    );
+
+    if (userRolesForOrg.length > 0) {
+      return userRolesForOrg.some((ur) => {
+        if (ur.isActive === false) return false;
+        const role = this.roles.get(ur.roleId);
+        if (!role || role.isActive === false) return false;
+        if (role.organizationId !== null && role.organizationId !== organizationId) return false;
+        return isOrgAdminCode(role.code);
+      });
+    }
+
+    if (member.roleId) {
+      const role = this.roles.get(member.roleId);
+      if (
+        role &&
+        role.isActive !== false &&
+        (role.organizationId === null || role.organizationId === organizationId) &&
+        isOrgAdminCode(role.code)
+      ) {
+        return true;
+      }
+    }
+
+    return false;
+  }
+
   public updateOrganizationMember(
     organizationId: string,
     userId: string,
@@ -1894,16 +1967,26 @@ export class DatabaseRepository {
   // ----------------------------------------------------------------------------
   public assignUserPermissions(tenantId: string, userId: string, actionIds: string[]): UserPermission[] {
     const profile = this.getProfileById(userId);
-    if (!profile || profile.tenantId !== tenantId) {
+    if (!profile) {
       throw new Error(`User ${userId} does not belong to tenant ${tenantId}`);
     }
 
-    if (!profile.departmentId) {
+    // P1-05 / OM-HIGH-07: Use organization_members.department_id as sole authority (never profiles.department_id)
+    const member = this.getOrganizationMember(tenantId, userId);
+    if (!member || member.isActive === false) {
+      throw new Error(`User ${userId} does not have an active membership in tenant ${tenantId}`);
+    }
+
+    if (!member.departmentId) {
       throw new Error(`Cannot assign permissions to user ${userId}: user has no assigned department`);
     }
 
-    // Eligible modules for the user's department (including inherited from ancestors)
-    const effectiveModules = this.getDepartmentEffectiveModules(tenantId, profile.departmentId);
+    if (!this.isDepartmentLineageActive(tenantId, member.departmentId)) {
+      throw new Error(`Cannot assign permissions to user ${userId}: assigned department or its ancestor is inactive`);
+    }
+
+    // Eligible modules for the user's membership department (including inherited from ancestors)
+    const effectiveModules = this.getDepartmentEffectiveModules(tenantId, member.departmentId);
     const allowedModuleIds = new Set(effectiveModules.map((m) => m.id));
 
     // SECURITY CONSTRAINT: Cannot grant action to user unless its module is available to their department!
@@ -1959,13 +2042,28 @@ export class DatabaseRepository {
       return [];
     }
 
-    // Super Admin & Tenant Admin have full access to all tenant-enabled modules
+    // Collect explicit DENY overrides (absolute subtractive precedence per ADR-006/ADR-009)
+    const deniedActionIds = new Set<string>();
+    const deniedViewModuleIds = new Set<string>();
+    for (const up of this.userPermissions) {
+      if (up.tenantId === tenantId && up.userId === userId && up.effect === 'DENY') {
+        deniedActionIds.add(up.moduleActionId);
+        const deniedAction = this.moduleActions.get(up.moduleActionId);
+        if (deniedAction && deniedAction.action === 'View') {
+          deniedViewModuleIds.add(deniedAction.moduleId);
+        }
+      }
+    }
+
+    // Super Admin, Organization Owner, & Active ORG_ADMIN have full access to tenant-enabled modules
+    // P1-03 / OM-HIGH-03: Recognize active ORG_ADMIN role assignments (never stale profile.isTenantAdmin alone)
     // PO-DEC-06 / PO-DEC-07: Non-owner ORG_ADMINs never receive implicit AuditLogs.View,
     // PayrollProcessing.Approve, or Delegation.* grants without explicit assignment.
+    const hasActiveOrgAdminRole = this.hasActiveOrganizationAdminRole(tenantId, userId);
     if (
       profile.isSuperAdmin ||
       member.isOwner ||
-      (profile.isTenantAdmin && profile.tenantId === tenantId)
+      hasActiveOrgAdminRole
     ) {
       const activeTenantModules = this.getTenantModules(tenantId);
       const activeModuleIds = new Set(activeTenantModules.map((m) => m.id));
@@ -1973,7 +2071,7 @@ export class DatabaseRepository {
       const explicitActionIds = isNonOwnerAdmin
         ? new Set<string>(
             this.userPermissions
-              .filter((up) => up.tenantId === tenantId && up.userId === userId)
+              .filter((up) => up.tenantId === tenantId && up.userId === userId && up.effect !== 'DENY')
               .map((up) => up.moduleActionId)
           )
         : null;
@@ -1991,6 +2089,7 @@ export class DatabaseRepository {
       return Array.from(this.moduleActions.values())
         .filter((ma) => {
           if (!activeModuleIds.has(ma.moduleId)) return false;
+          if (deniedActionIds.has(ma.id) || deniedViewModuleIds.has(ma.moduleId)) return false;
           if (
             isNonOwnerAdmin &&
             (ma.fullKey === 'AuditLogs.View' ||
@@ -2004,8 +2103,8 @@ export class DatabaseRepository {
         .map((ma) => ma.fullKey);
     }
 
-    // Phase 1.1.1: resolve the department from the membership record for THIS organization
-    // and validate that the department belongs to that organization.
+    // Phase 1.1.1 / ADR-012: resolve the department from the membership record for THIS organization
+    // and validate that the department and its complete ancestor lineage are active.
     const departmentId = member.departmentId || null;
     if (!departmentId) {
       return [];
@@ -2014,15 +2113,18 @@ export class DatabaseRepository {
     if (!department || department.organizationId !== tenantId) {
       return [];
     }
+    if (!this.isDepartmentLineageActive(tenantId, departmentId)) {
+      return [];
+    }
 
     // 1. Modules effective for the membership department (with ancestor inheritance)
     const effectiveModules = this.getDepartmentEffectiveModules(tenantId, departmentId);
     const effectiveModuleIds = new Set(effectiveModules.map((m) => m.id));
 
-    // 2. Direct user permissions that belong to allowed modules
+    // 2. Direct user permissions (GRANT only) that belong to allowed modules
     const directActionIds = new Set<string>();
     for (const up of this.userPermissions) {
-      if (up.tenantId === tenantId && up.userId === userId) {
+      if (up.tenantId === tenantId && up.userId === userId && up.effect !== 'DENY') {
         const action = this.moduleActions.get(up.moduleActionId);
         if (action && effectiveModuleIds.has(action.moduleId)) {
           directActionIds.add(action.id);
@@ -2059,11 +2161,12 @@ export class DatabaseRepository {
       }
     }
 
-    // 5. Return distinct list of full_key strings
+    // 5. Subtract explicit DENY overrides (and any action whose module .View is denied)
     const effectiveKeys: string[] = [];
     for (const aId of expandedActionIds) {
+      if (deniedActionIds.has(aId)) continue;
       const action = this.moduleActions.get(aId);
-      if (action) {
+      if (action && !deniedViewModuleIds.has(action.moduleId)) {
         effectiveKeys.push(action.fullKey);
       }
     }

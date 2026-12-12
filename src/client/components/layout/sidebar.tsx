@@ -12,6 +12,7 @@ import {
   Coins,
   Building,
   Users2,
+  UserCog,
   ShieldCheck,
   Shield,
   Globe2,
@@ -19,6 +20,7 @@ import {
   Sliders,
   FileCheck2,
   Folder,
+  Scale,
 } from 'lucide-react';
 import { PERMISSIONS } from '../../../shared/constants/permissions.js';
 import type { ModuleAvailabilityEntry } from '../../../features/system-state/types.js';
@@ -37,6 +39,11 @@ export interface NavItem {
   superAdminOnly?: boolean;
   /** Exclude item from the Platform Super Admin (e.g. organization-scoped Admin Dashboard). */
   excludeSuperAdmin?: boolean;
+  /**
+   * Restrict item to organization tenant admins (mirroring backend `requireTenantAdmin`
+   * lookup eligibility) or Platform Super Admin when an active organization context is present.
+   */
+  tenantAdminOnly?: boolean;
   badge?: string;
   badgeColor?: string;
   category?: string;
@@ -112,6 +119,13 @@ export const FLATTENED_NAV_SECTIONS: NavSection[] = [
         icon: Globe2,
       },
       {
+        id: 'organization-members',
+        label: 'Organization Members',
+        path: '/admin/organization-members',
+        tenantAdminOnly: true,
+        icon: UserCog,
+      },
+      {
         id: 'departments',
         label: 'Departments',
         path: '/admin/departments',
@@ -134,6 +148,14 @@ export const FLATTENED_NAV_SECTIONS: NavSection[] = [
         requiredPermission: PERMISSIONS.ROLE.VIEW,
         moduleCode: 'RolePermission',
         icon: Shield,
+      },
+      {
+        id: 'statutory-tax-tables',
+        label: 'Statutory & Tax Tables',
+        path: '/admin/statutory-tables',
+        requiredPermission: PERMISSIONS.ORGANIZATION.VIEW,
+        moduleCode: 'Organization',
+        icon: Scale,
       },
     ],
   },
@@ -231,6 +253,13 @@ export const MULTI_LEVEL_NAV_GROUPS: NavCategoryGroup[] = [
         requiredPermission: PERMISSIONS.ORGANIZATION.VIEW,
         moduleCode: 'Organization',
         icon: Globe2,
+      },
+      {
+        id: 'organization-members',
+        label: 'Organization Members',
+        path: '/admin/organization-members',
+        tenantAdminOnly: true,
+        icon: UserCog,
       },
       {
         id: 'departments-group',
@@ -344,6 +373,12 @@ export const DEFAULT_NAV_ITEMS = FLATTENED_NAV_SECTIONS.flatMap((s) => s.items);
 
 export interface FilterNavOptions {
   isSuper: boolean;
+  /** Whether the authenticated user holds tenant/organization admin lookup eligibility. */
+  isTenantAdmin?: boolean;
+  /** Whether an active organization context is currently resolved. */
+  hasOrganizationContext?: boolean;
+  /** True while auth/organization availability context is still loading (fail-closed). */
+  isAuthLoading?: boolean;
   hasPermission: (key: string) => boolean;
   allocatedModules?: string[];
   /** When false, all organization-scoped modules are hidden (org has no modules). */
@@ -354,12 +389,16 @@ export interface FilterNavOptions {
 
 /**
  * Pure navigation filter enforcing Super Admin / organization dashboard separation,
- * organization module allocation, module maintenance/release indicators, and RBAC permissions.
+ * tenant-admin lookup eligibility, organization module allocation, module
+ * maintenance/release indicators, and RBAC permissions.
  */
 export function filterNavSections(
   sections: NavSection[],
   {
     isSuper,
+    isTenantAdmin = false,
+    hasOrganizationContext = false,
+    isAuthLoading = false,
     hasPermission,
     allocatedModules,
     hasAllocatedModules,
@@ -374,6 +413,16 @@ export function filterNavSections(
         .filter((item) => {
           if (item.superAdminOnly && !isSuper) return false;
           if (item.excludeSuperAdmin && isSuper) return false;
+
+          if (item.tenantAdminOnly) {
+            if (isAuthLoading) return false;
+            if (!isSuper && hasAllocatedModules === false) return false;
+            if (isSuper) {
+              if (!hasOrganizationContext) return false;
+            } else if (!isTenantAdmin) {
+              return false;
+            }
+          }
 
           if (!item.superAdminOnly && item.moduleCode) {
             if (!isSuper && hasAllocatedModules === false) return false;

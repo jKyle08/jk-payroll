@@ -403,11 +403,13 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
   const [roleList, setRoleList] = useState<RoleItemDefinition[]>(DEFAULT_ROLES);
   const [userList, setUserList] = useState<UserCandidate[]>(AVAILABLE_USERS);
 
-  // Facility Actual Departments State
+  // Facility Actual Departments State (F-04: no hardcoded fallback departments)
   const [facilityDepartments, setFacilityDepartments] = useState<
     Array<{ id: string; name: string; code?: string }>
-  >(DEFAULT_FACILITY_DEPARTMENTS[DEFAULT_ORGANIZATIONS[0].id] || []);
+  >([]);
   const [isLoadingDepartments, setIsLoadingDepartments] = useState(false);
+  const [departmentsError, setDepartmentsError] = useState<string | null>(null);
+  const [departmentsReloadKey, setDepartmentsReloadKey] = useState(0);
 
   // Form State: Non-SuperAdmin is strictly locked to their authenticated organization
   const [tenantId, setTenantId] = useState<string>(
@@ -519,45 +521,44 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
     };
   }, [token]);
 
-  // Fetch actual departments for the selected facility (tenantId)
+  // Fetch actual active departments for the selected organization (F-04: no hardcoded fallback)
   useEffect(() => {
     let isMounted = true;
     const fetchFacilityDepartments = async () => {
       setIsLoadingDepartments(true);
+      setDepartmentsError(null);
       try {
-        const res = await authFetch(`/api/departments?organizationId=${tenantId}`).catch(
-          () => null
-        );
-        if (res && res.ok) {
-          const json = await res.json();
-          const items = Array.isArray(json.data)
-            ? json.data
-            : Array.isArray(json.items)
-              ? json.items
-              : [];
-          if (isMounted && items.length > 0) {
-            setFacilityDepartments(
-              items.map((d: any) => ({
+        const res = await authFetch(`/api/departments?organizationId=${tenantId}&status=Active`);
+        if (!res.ok) {
+          const errJson = await res.json().catch(() => ({}));
+          throw new Error(errJson.error || `HTTP ${res.status}: Failed to load active departments`);
+        }
+        const json = await res.json();
+        const items = Array.isArray(json.data)
+          ? json.data
+          : Array.isArray(json.items)
+            ? json.items
+            : [];
+        if (isMounted) {
+          setFacilityDepartments(
+            items
+              .filter((d: any) => d && d.isActive !== false && !d.hasInactiveAncestor)
+              .map((d: any) => ({
                 id: d.id,
                 name: d.name,
                 code: d.code,
               }))
-            );
-            setIsLoadingDepartments(false);
-            return;
-          }
+          );
         }
-      } catch {
-        // Fallback below
-      }
-
-      if (isMounted) {
-        const fallback =
-          DEFAULT_FACILITY_DEPARTMENTS[tenantId] ||
-          DEFAULT_FACILITY_DEPARTMENTS['00000000-0000-0000-0000-000000000001'] ||
-          [];
-        setFacilityDepartments(fallback);
-        setIsLoadingDepartments(false);
+      } catch (err: any) {
+        if (isMounted) {
+          setFacilityDepartments([]);
+          setDepartmentsError(err?.message || 'Failed to load active departments');
+        }
+      } finally {
+        if (isMounted) {
+          setIsLoadingDepartments(false);
+        }
       }
     };
 
@@ -565,7 +566,7 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
     return () => {
       isMounted = false;
     };
-  }, [tenantId, token]);
+  }, [tenantId, token, departmentsReloadKey]);
 
   // Fetch custom roles for the selected organization/facility scope (foreign key bound)
   useEffect(() => {
@@ -1279,15 +1280,32 @@ export const UserRoleFormPage: React.FC<UserRoleFormPageProps> = ({
               </div>
 
               {/* 2. Facility Department Dropdown (SearchableSelect - exact same dropdown as Organization filter) */}
-              <div className="sm:col-span-6 md:col-span-4">
+              <div className="sm:col-span-6 md:col-span-4 space-y-1">
                 <SearchableSelect
                   value={selectedDeptFilter}
                   onChange={(val) => setSelectedDeptFilter(val || 'All')}
-                  placeholder="All Departments"
-                  searchPlaceholder="Search facility departments..."
+                  placeholder={isLoadingDepartments ? 'Loading active departments...' : 'All Active Departments'}
+                  searchPlaceholder="Search active departments..."
                   options={departmentOptions}
                   disabled={isLoadingDepartments}
                 />
+                {departmentsError && (
+                  <div className="flex items-center justify-between gap-2 text-[11px] text-rose-600 dark:text-rose-400">
+                    <span className="truncate">{departmentsError}</span>
+                    <button
+                      type="button"
+                      onClick={() => setDepartmentsReloadKey((k) => k + 1)}
+                      className="font-semibold underline hover:no-underline flex-shrink-0 cursor-pointer"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                )}
+                {!isLoadingDepartments && !departmentsError && facilityDepartments.length === 0 && (
+                  <p className="text-[11px] text-[#6B7280] dark:text-[#94A3B8]">
+                    No active departments available for this organization.
+                  </p>
+                )}
               </div>
 
               {/* 3. Role Status Filter */}

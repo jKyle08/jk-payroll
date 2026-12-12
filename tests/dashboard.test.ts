@@ -357,6 +357,15 @@ describe('PayPulse — Super Admin & Admin Dashboards', () => {
     });
 
     it('excludes SuperAdminDashboard from role permission matrix', async () => {
+      const MOD_ROLE_PERMISSION = 'a0000000-0000-0000-0000-000000000017';
+      db.setTenantModules(orgA.id, [
+        MOD_ADMIN_DASHBOARD,
+        MOD_DEPARTMENT,
+        MOD_PROFILE,
+        MOD_PAYROLL,
+        MOD_AUDIT,
+        MOD_ROLE_PERMISSION,
+      ]);
       const roleId = 'role-custom-mgr-dash';
       db.roles.set(roleId, {
         id: roleId,
