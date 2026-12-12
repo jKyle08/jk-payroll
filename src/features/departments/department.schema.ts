@@ -61,3 +61,9 @@ export const allocateDepartmentModulesSchema = z.object({
 });
 
 export type AllocateDepartmentModulesInput = z.infer<typeof allocateDepartmentModulesSchema>;
+
+export const deactivateDepartmentSchema = z.object({
+  reason: z.string().trim().max(500, 'Deactivation reason cannot exceed 500 characters').optional(),
+});
+
+export type DeactivateDepartmentInput = z.infer<typeof deactivateDepartmentSchema>;

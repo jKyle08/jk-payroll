@@ -16,6 +16,9 @@ export interface Department {
   depth: number;
   treePath?: string;
   isActive: boolean;
+  deactivatedAt?: string | null;
+  deactivatedBy?: string | null;
+  deactivationReason?: string | null;
   createdAt: Date;
   updatedAt: Date;
 }
@@ -32,6 +35,7 @@ export interface DepartmentNode extends Department {
   headUserEmail?: string;
   depthLabel?: string;
   childrenCount?: number;
+  memberCount?: number;
 }
 
 export interface DepartmentItem {
@@ -52,7 +56,12 @@ export interface DepartmentItem {
   depthLabel: string; // "Head Department" (0), "Sub-Department" (1), "Unit" (2+)
   treePath: string;
   isActive: boolean;
+  hasInactiveAncestor?: boolean;
   childrenCount: number;
+  memberCount: number;
+  deactivatedAt?: string | null;
+  deactivatedBy?: string | null;
+  deactivationReason?: string | null;
   createdAt: string;
   updatedAt: string;
 }

@@ -19,7 +19,8 @@ import {
   buildDepartmentTreeFromItems,
   createDepartment as apiCreateDepartment,
   updateDepartment as apiUpdateDepartment,
-  deleteDepartment as apiDeleteDepartment,
+  deactivateDepartment as apiDeactivateDepartment,
+  reactivateDepartment as apiReactivateDepartment,
 } from '../services/department.client.js';
 
 export function useDepartments(initialFilters?: DepartmentFilterState) {
@@ -190,11 +191,24 @@ export function useDepartmentMutations() {
     }
   };
 
-  const remove = async (id: string) => {
+  const deactivate = async (id: string, reason?: string) => {
     setIsMutating(true);
     setMutationError(null);
     try {
-      return await apiDeleteDepartment(id);
+      return await apiDeactivateDepartment(id, reason);
+    } catch (err: any) {
+      setMutationError(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const reactivate = async (id: string) => {
+    setIsMutating(true);
+    setMutationError(null);
+    try {
+      return await apiReactivateDepartment(id);
     } catch (err: any) {
       setMutationError(err.message);
       throw err;
@@ -206,7 +220,8 @@ export function useDepartmentMutations() {
   return {
     create,
     update,
-    remove,
+    deactivate,
+    reactivate,
     isMutating,
     mutationError,
   };

@@ -35,7 +35,8 @@ export class OrganizationController {
         {
           search: query.search || '',
           status: query.status,
-          tier: query.tier,
+          tier: query.tier || (query as any).planTier,
+          sector: (query as any).sector,
         },
         scopeTenantId
       );
@@ -227,7 +228,7 @@ export class OrganizationController {
 
   /**
    * PUT /api/organizations/:id
-   * Updates an existing organization's metadata
+   * Updates platform-controlled organization properties (SuperAdmin only)
    */
   public async updateOrganization(req: Request, res: Response): Promise<void> {
     try {
@@ -235,10 +236,17 @@ export class OrganizationController {
       const input: UpdateOrganizationInput = req.body;
       const user = req.user;
       const isSuperAdminUser = isSuperAdmin(user);
-      const scopeTenantId = isSuperAdminUser ? undefined : user?.tenantId;
+      if (!isSuperAdminUser) {
+        res.status(403).json({
+          success: false,
+          error: 'Active SuperAdmin authorization is required to modify platform-controlled organization fields.',
+          code: 'PLATFORM_ADMIN_REQUIRED',
+        });
+        return;
+      }
 
       const trustedActor = extractTrustedActor(req);
-      const updated = await organizationService.updateOrganization(id, input, scopeTenantId, trustedActor);
+      const updated = await organizationService.updateOrganization(id, input, undefined, trustedActor);
       if (!updated) {
         res.status(404).json({
           success: false,
@@ -254,7 +262,8 @@ export class OrganizationController {
         organization: updated,
       });
     } catch (error: any) {
-      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      const isIsolation = error.message?.includes('Tenant isolation');
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (isIsolation ? 403 : 400);
       res.status(statusCode).json({
         success: false,
         error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to update organization'),
@@ -334,6 +343,40 @@ export class OrganizationController {
       res.status(statusCode).json({
         success: false,
         error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to suspend organization'),
+        code: error?.code,
+      });
+    }
+  }
+
+  /**
+   * POST /api/organizations/:id/reactivate
+   * Reactivates a suspended organization (SuperAdmin only)
+   */
+  public async reactivateOrganization(req: Request, res: Response): Promise<void> {
+    try {
+      const id = String(req.params.id);
+      const trustedActor = extractTrustedActor(req);
+      const reactivated = await organizationService.reactivateOrganization(id, trustedActor);
+
+      if (!reactivated) {
+        res.status(404).json({
+          success: false,
+          error: `Organization with ID '${id}' not found`,
+        });
+        return;
+      }
+
+      res.status(200).json({
+        success: true,
+        message: 'Organization reactivated successfully',
+        data: reactivated,
+        organization: reactivated,
+      });
+    } catch (error: any) {
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to reactivate organization'),
         code: error?.code,
       });
     }
@@ -536,7 +579,8 @@ export class OrganizationController {
       const isSuperAdminUser = isSuperAdmin(req.user);
       const scopeTenantId = isSuperAdminUser ? undefined : req.user?.tenantId;
 
-      const success = await organizationService.deleteLegalEntity(id, entityId, scopeTenantId);
+      const trustedActor = extractTrustedActor(req);
+      const success = await organizationService.deleteLegalEntity(id, entityId, scopeTenantId, trustedActor);
       if (!success) {
         res.status(404).json({ success: false, error: `Legal entity '${entityId}' not found` });
         return;
@@ -547,9 +591,11 @@ export class OrganizationController {
         message: 'Legal entity deleted successfully',
       });
     } catch (error: any) {
-      res.status(error.message?.includes('Tenant isolation') ? 403 : 400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to delete legal entity',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to delete legal entity'),
+        code: error?.code,
       });
     }
   }
@@ -565,10 +611,11 @@ export class OrganizationController {
       const scopeTenantId = isSuperAdminUser ? undefined : req.user?.tenantId;
 
       const registrations = await organizationService.getStatutoryRegistrations(id, entityId, scopeTenantId);
+      const sanitized = registrations.map(({ encryptedValue: _enc, ...rest }) => rest);
       res.status(200).json({
         success: true,
-        data: registrations,
-        items: registrations,
+        data: sanitized,
+        items: sanitized,
       });
     } catch (error: any) {
       res.status(error.message?.includes('Tenant isolation') ? 403 : 500).json({
@@ -591,11 +638,12 @@ export class OrganizationController {
 
       const trustedActor = extractTrustedActor(req);
       const saved = await organizationService.saveStatutoryRegistration(id, entityId, req.body, actorId, scopeTenantId, trustedActor);
+      const { encryptedValue: _enc, ...sanitized } = saved;
 
       res.status(200).json({
         success: true,
         message: 'Statutory registration saved successfully',
-        data: saved,
+        data: sanitized,
       });
     } catch (error: any) {
       const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
@@ -634,10 +682,11 @@ export class OrganizationController {
         return;
       }
 
+      const { encryptedValue: _enc, ...sanitized } = updated;
       res.status(200).json({
         success: true,
         message: 'Statutory registration updated successfully',
-        data: updated,
+        data: sanitized,
       });
     } catch (error: any) {
       const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
@@ -659,8 +708,9 @@ export class OrganizationController {
       const registrationId = String(req.params.registrationId);
       const isSuperAdminUser = isSuperAdmin(req.user);
       const scopeTenantId = isSuperAdminUser ? undefined : req.user?.tenantId;
+      const trustedActor = extractTrustedActor(req);
 
-      const success = await organizationService.deleteStatutoryRegistration(id, entityId, registrationId, scopeTenantId);
+      const success = await organizationService.deleteStatutoryRegistration(id, entityId, registrationId, scopeTenantId, trustedActor);
       if (!success) {
         res.status(404).json({ success: false, error: `Statutory registration '${registrationId}' not found` });
         return;
@@ -671,9 +721,11 @@ export class OrganizationController {
         message: 'Statutory registration deleted successfully',
       });
     } catch (error: any) {
-      res.status(error.message?.includes('Tenant isolation') ? 403 : 400).json({
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : (error.message?.includes('Tenant isolation') ? 403 : 400);
+      res.status(statusCode).json({
         success: false,
-        error: error.message || 'Failed to delete statutory registration',
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to delete statutory registration'),
+        code: error?.code,
       });
     }
   }

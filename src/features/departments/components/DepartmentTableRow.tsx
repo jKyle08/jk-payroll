@@ -10,7 +10,8 @@ import {
   Building2,
   GitBranch,
   Edit2,
-  Trash2,
+  Power,
+  RotateCcw,
   Plus,
   Eye,
   ArrowRightLeft,
@@ -29,7 +30,8 @@ export interface DepartmentTableRowProps {
   isSelected?: boolean;
   onSelect?: (dept: DepartmentItem) => void;
   onEdit: (dept: DepartmentItem) => void;
-  onDelete: (dept: DepartmentItem) => void;
+  onDeactivate?: (dept: DepartmentItem) => void;
+  onReactivate?: (dept: DepartmentItem) => void;
   onAddSubDepartment: (parentDept: DepartmentItem) => void;
   onMove?: (dept: DepartmentItem) => void;
 }
@@ -40,7 +42,8 @@ export const DepartmentTableRow: React.FC<DepartmentTableRowProps> = ({
   isSelected = false,
   onSelect,
   onEdit,
-  onDelete,
+  onDeactivate,
+  onReactivate,
   onAddSubDepartment,
   onMove,
 }) => {
@@ -56,11 +59,15 @@ export const DepartmentTableRow: React.FC<DepartmentTableRowProps> = ({
           },
         ]
       : []),
-    {
-      label: 'Add Sub-Department',
-      icon: <Plus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />,
-      onClick: () => onAddSubDepartment(department),
-    },
+    ...(department.isActive
+      ? [
+          {
+            label: 'Add Sub-Department',
+            icon: <Plus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />,
+            onClick: () => onAddSubDepartment(department),
+          },
+        ]
+      : []),
     {
       label: 'Edit Department',
       icon: <Edit2 className="w-3.5 h-3.5" />,
@@ -75,13 +82,27 @@ export const DepartmentTableRow: React.FC<DepartmentTableRowProps> = ({
           },
         ]
       : []),
-    {
-      label: 'Delete Department',
-      icon: <Trash2 className="w-3.5 h-3.5" />,
-      variant: 'danger' as const,
-      divider: true,
-      onClick: () => onDelete(department),
-    },
+    ...(department.isActive && onDeactivate
+      ? [
+          {
+            label: 'Deactivate Department',
+            icon: <Power className="w-3.5 h-3.5" />,
+            variant: 'danger' as const,
+            divider: true,
+            onClick: () => onDeactivate(department),
+          },
+        ]
+      : []),
+    ...(!department.isActive && onReactivate
+      ? [
+          {
+            label: 'Reactivate Department',
+            icon: <RotateCcw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />,
+            divider: true,
+            onClick: () => onReactivate(department),
+          },
+        ]
+      : []),
   ];
 
   return (
@@ -89,7 +110,7 @@ export const DepartmentTableRow: React.FC<DepartmentTableRowProps> = ({
       onClick={() => onSelect?.(department)}
       className={`transition-colors border-b border-[#E5E7EB] dark:border-white/10 text-xs ${
         onSelect ? 'cursor-pointer' : ''
-      } ${
+      } ${!department.isActive ? 'opacity-75 bg-slate-50/40 dark:bg-white/[0.01]' : ''} ${
         isSelected
           ? 'bg-slate-100/80 dark:bg-[#202637]/80'
           : 'hover:bg-[#F8FAFC] dark:hover:bg-white/[0.03]'
@@ -191,6 +212,11 @@ export const DepartmentTableRow: React.FC<DepartmentTableRowProps> = ({
             Unassigned
           </span>
         )}
+      </td>
+
+      {/* Active Members */}
+      <td className="py-3.5 px-4 font-mono text-xs tabular-nums text-[#475569] dark:text-[#CBD5E1]">
+        {typeof department.memberCount === 'number' ? department.memberCount : 0}
       </td>
 
       {/* Status */}

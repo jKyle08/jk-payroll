@@ -172,25 +172,27 @@ export const OrganizationMain: React.FC<OrganizationMainProps> = ({
         {/* Header CTA */}
         <div className="flex items-center gap-2.5">
           {user?.isSuperAdmin && (
-            <Button type="button" variant="secondary" size="lg" onClick={() => {
-              setInviteEmail('');
-              setInviteUrl('');
-              setInviteError('');
-              setShowInviteDialog(true);
-            }}>
-              Create onboarding link
-            </Button>
+            <>
+              <Button type="button" variant="secondary" size="lg" onClick={() => {
+                setInviteEmail('');
+                setInviteUrl('');
+                setInviteError('');
+                setShowInviteDialog(true);
+              }}>
+                Create onboarding link
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                size="lg"
+                onClick={handleAddNew}
+                leftIcon={<Plus className="w-4 h-4" />}
+                title="New Organization"
+              >
+                New Organization
+              </Button>
+            </>
           )}
-          <Button
-            type="button"
-            variant="primary"
-            size="lg"
-            onClick={handleAddNew}
-            leftIcon={<Plus className="w-4 h-4" />}
-            title="New Organization"
-          >
-            New Organization
-          </Button>
         </div>
       </div>
 

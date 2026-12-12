@@ -36,6 +36,7 @@ import {
   fetchDepartmentOrganizations,
   fetchDepartmentLeadOptions,
   getDescendantDepartmentIds,
+  hasActiveDepartmentLineage,
 } from '../services/department.client.js';
 import { useAuth } from '../../auth/hooks/use-auth.js';
 
@@ -198,14 +199,16 @@ export const DepartmentFormPage: React.FC<DepartmentFormPageProps> = ({
     return descendants;
   }, [isEditMode, initialData?.id, parentDepartmentOptions]);
 
-  // Eligible parent departments within selected organization
+  // Eligible parent departments within selected organization (F-05: complete active lineage required; preserve current parent if already inactive)
   const eligibleParentOptions: SearchableOption[] = useMemo(() => {
     const filtered = parentDepartmentOptions
       .filter(
         (d) =>
           (d.organizationId === organizationId ||
             (d as any).tenantId === organizationId) &&
-          !excludedParentIds.has(d.id)
+          !excludedParentIds.has(d.id) &&
+          (hasActiveDepartmentLineage(parentDepartmentOptions, d.id) ||
+            (isEditMode && d.id === initialData?.parentDepartmentId))
       )
       .sort((a, b) => a.treePath.localeCompare(b.treePath));
 
@@ -219,13 +222,13 @@ export const DepartmentFormPage: React.FC<DepartmentFormPageProps> = ({
       },
       ...filtered.map((parent) => ({
         value: parent.id,
-        label: `${parent.name} (${parent.code})`,
+        label: parent.isActive === false ? `${parent.name} (${parent.code}) — Inactive` : `${parent.name} (${parent.code})`,
         sublabel: `Depth ${parent.depth} • ${parent.treePath}`,
         avatarText: `D${parent.depth}`,
-        avatarColor: 'bg-slate-600',
+        avatarColor: parent.isActive === false ? 'bg-slate-400' : 'bg-slate-600',
       })),
     ];
-  }, [parentDepartmentOptions, organizationId, excludedParentIds]);
+  }, [parentDepartmentOptions, organizationId, excludedParentIds, isEditMode, initialData?.parentDepartmentId]);
 
   const orgSelectOptions: SearchableOption[] = useMemo(() => {
     const options = orgList.map((org) => ({
@@ -382,7 +385,6 @@ export const DepartmentFormPage: React.FC<DepartmentFormPageProps> = ({
           name: name.trim(),
           description: description.trim() || undefined,
           headUserId: resolvedHeadUserId,
-          isActive,
         };
         if (onUpdate) {
           await onUpdate(initialData.id, updatePayload);
@@ -624,15 +626,26 @@ export const DepartmentFormPage: React.FC<DepartmentFormPageProps> = ({
                 />
               </FormField>
 
-              {/* Active Toggle */}
+              {/* Operational Status */}
               <div className="flex items-center pt-5">
                 <div className="w-full p-3.5 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50/50 dark:bg-[#141924]">
-                  <Checkbox
-                    id="dept-active-toggle"
-                    checked={isActive}
-                    onChange={(e) => setIsActive(e.target.checked)}
-                    label="Department is active and operational"
-                  />
+                  {isEditMode ? (
+                    <div className="text-xs text-[#475569] dark:text-[#94A3B8]">
+                      <span className="font-semibold text-[#111827] dark:text-[#F8FAFC]">
+                        Status: {isActive ? 'Active' : 'Inactive'}
+                      </span>
+                      <p className="text-[11px] mt-0.5">
+                        Use Deactivate or Reactivate from the Department Directory to change lifecycle status.
+                      </p>
+                    </div>
+                  ) : (
+                    <Checkbox
+                      id="dept-active-toggle"
+                      checked={isActive}
+                      onChange={(e) => setIsActive(e.target.checked)}
+                      label="Department is active and operational"
+                    />
+                  )}
                 </div>
               </div>
 

@@ -4,7 +4,7 @@
 // File: src/features/organizations/organization.routes.ts
 // ==============================================================================
 
-import { Router } from 'express';
+import { Router, Request, Response, NextFunction } from 'express';
 import { organizationController } from './organization.controller.js';
 import {
   authMiddleware,
@@ -84,6 +84,41 @@ organizationRoutes.post(
   (req, res) => organizationController.createOnboardingInvitation(req, res)
 );
 
+const PLATFORM_CONTROLLED_ORG_FIELDS = [
+  'code',
+  'slug',
+  'tier',
+  'planTier',
+  'status',
+  'isActive',
+  'modules',
+  'startDate',
+  'endDate',
+  'primaryContactId',
+  'admin',
+] as const;
+
+/**
+ * Atomically rejects any attempt to submit platform-controlled organization fields
+ * through the tenant settings endpoint (HTTP 403 Forbidden; zero partial apply).
+ */
+function rejectPlatformFieldsOnSettingsRoute(req: Request, res: Response, next: NextFunction): void {
+  if (req.body && typeof req.body === 'object') {
+    const attempted = PLATFORM_CONTROLLED_ORG_FIELDS.filter(
+      (field) => Object.prototype.hasOwnProperty.call(req.body, field) && req.body[field] !== undefined
+    );
+    if (attempted.length > 0) {
+      res.status(403).json({
+        success: false,
+        error: `Forbidden: Platform-controlled fields (${attempted.join(', ')}) cannot be modified via organization settings.`,
+        code: 'PLATFORM_FIELD_FORBIDDEN',
+      });
+      return;
+    }
+  }
+  next();
+}
+
 /**
  * @route   PUT /api/organizations/:id/settings
  * @desc    Update company profile, statutory agency IDs, work modalities, and organizational settings
@@ -92,6 +127,7 @@ organizationRoutes.post(
 organizationRoutes.put(
   '/:id/settings',
   requireTenantAdmin,
+  rejectPlatformFieldsOnSettingsRoute,
   validate({
     params: organizationIdParamSchema,
     body: updateOrganizationSettingsSchema,
@@ -102,6 +138,7 @@ organizationRoutes.put(
 organizationRoutes.patch(
   '/:id/settings',
   requireTenantAdmin,
+  rejectPlatformFieldsOnSettingsRoute,
   validate({
     params: organizationIdParamSchema,
     body: updateOrganizationSettingsSchema,
@@ -111,12 +148,12 @@ organizationRoutes.patch(
 
 /**
  * @route   PUT /api/organizations/:id
- * @desc    Update organization settings
- * @access  SuperAdmin or Tenant Admin
+ * @desc    Update platform-controlled organization properties & metadata
+ * @access  SuperAdmin Only (Finding D-01 Remediation)
  */
 organizationRoutes.put(
   '/:id',
-  requireTenantAdmin,
+  requireSuperAdmin,
   validate({
     params: organizationIdParamSchema,
     body: updateOrganizationSchema,
@@ -126,7 +163,7 @@ organizationRoutes.put(
 
 organizationRoutes.patch(
   '/:id',
-  requireTenantAdmin,
+  requireSuperAdmin,
   validate({
     params: organizationIdParamSchema,
     body: updateOrganizationSchema,
@@ -159,6 +196,18 @@ organizationRoutes.post(
   requireSuperAdmin,
   validate({ params: organizationIdParamSchema }),
   (req, res) => organizationController.suspendOrganization(req, res)
+);
+
+/**
+ * @route   POST /api/organizations/:id/reactivate
+ * @desc    Reactivate a suspended organization
+ * @access  SuperAdmin Only
+ */
+organizationRoutes.post(
+  '/:id/reactivate',
+  requireSuperAdmin,
+  validate({ params: organizationIdParamSchema }),
+  (req, res) => organizationController.reactivateOrganization(req, res)
 );
 
 /**

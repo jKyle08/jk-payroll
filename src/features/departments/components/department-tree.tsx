@@ -15,7 +15,8 @@ import {
   FolderTree,
   Plus,
   Edit2,
-  Trash2,
+  Power,
+  RotateCcw,
   Eye,
   ChevronsUpDown,
   ChevronsDownUp,
@@ -41,7 +42,8 @@ export interface DepartmentTreeProps {
   onAddSubDepartment?: (parentDept: DepartmentNode) => void;
   onEditDepartment?: (dept: DepartmentNode) => void;
   onMoveDepartment?: (dept: DepartmentNode) => void;
-  onDeleteDepartment?: (dept: DepartmentNode) => void;
+  onDeactivateDepartment?: (dept: DepartmentNode) => void;
+  onReactivateDepartment?: (dept: DepartmentNode) => void;
 }
 
 function collectExpandableIds(nodes: DepartmentNode[]): string[] {
@@ -80,7 +82,8 @@ interface TreeNodeItemProps {
   onAddSub?: (parentDept: DepartmentNode) => void;
   onEdit?: (dept: DepartmentNode) => void;
   onMove?: (dept: DepartmentNode) => void;
-  onDelete?: (dept: DepartmentNode) => void;
+  onDeactivate?: (dept: DepartmentNode) => void;
+  onReactivate?: (dept: DepartmentNode) => void;
 }
 
 const TreeNodeItem: React.FC<TreeNodeItemProps> = ({
@@ -93,7 +96,8 @@ const TreeNodeItem: React.FC<TreeNodeItemProps> = ({
   onAddSub,
   onEdit,
   onMove,
-  onDelete,
+  onDeactivate,
+  onReactivate,
 }) => {
   const hasChildren = Boolean(node.children && node.children.length > 0);
   const isOpen = expandedIds.has(node.id);
@@ -108,7 +112,7 @@ const TreeNodeItem: React.FC<TreeNodeItemProps> = ({
       onClick: () => onSelect(node),
     });
   }
-  if (onAddSub) {
+  if (onAddSub && node.isActive) {
     actions.push({
       label: 'Add Sub-Department',
       icon: <Plus className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-400" />,
@@ -129,13 +133,21 @@ const TreeNodeItem: React.FC<TreeNodeItemProps> = ({
       onClick: () => onMove(node),
     });
   }
-  if (onDelete) {
+  if (node.isActive && onDeactivate) {
     actions.push({
-      label: 'Delete Department',
-      icon: <Trash2 className="w-3.5 h-3.5" />,
+      label: 'Deactivate Department',
+      icon: <Power className="w-3.5 h-3.5" />,
       variant: 'danger',
       divider: true,
-      onClick: () => onDelete(node),
+      onClick: () => onDeactivate(node),
+    });
+  }
+  if (!node.isActive && onReactivate) {
+    actions.push({
+      label: 'Reactivate Department',
+      icon: <RotateCcw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />,
+      divider: true,
+      onClick: () => onReactivate(node),
     });
   }
 
@@ -277,7 +289,7 @@ const TreeNodeItem: React.FC<TreeNodeItemProps> = ({
             </span>
           )}
 
-          {onAddSub && (
+          {onAddSub && node.isActive && (
             <button
               type="button"
               onClick={() => onAddSub(node)}
@@ -320,7 +332,8 @@ const TreeNodeItem: React.FC<TreeNodeItemProps> = ({
               onAddSub={onAddSub}
               onEdit={onEdit}
               onMove={onMove}
-              onDelete={onDelete}
+              onDeactivate={onDeactivate}
+              onReactivate={onReactivate}
             />
           ))}
         </div>
@@ -347,7 +360,8 @@ export const DepartmentTree: React.FC<DepartmentTreeProps> = ({
   onAddSubDepartment,
   onEditDepartment,
   onMoveDepartment,
-  onDeleteDepartment,
+  onDeactivateDepartment,
+  onReactivateDepartment,
 }) => {
   const allExpandableIds = useMemo(() => collectExpandableIds(nodes), [nodes]);
   const [expandedIds, setExpandedIds] = useState<Set<string>>(
@@ -540,7 +554,8 @@ export const DepartmentTree: React.FC<DepartmentTreeProps> = ({
                           onAddSub={onAddSubDepartment}
                           onEdit={onEditDepartment}
                           onMove={onMoveDepartment}
-                          onDelete={onDeleteDepartment}
+                          onDeactivate={onDeactivateDepartment}
+                          onReactivate={onReactivateDepartment}
                         />
                       ))}
                     </div>
@@ -562,7 +577,8 @@ export const DepartmentTree: React.FC<DepartmentTreeProps> = ({
                 onAddSub={onAddSubDepartment}
                 onEdit={onEditDepartment}
                 onMove={onMoveDepartment}
-                onDelete={onDeleteDepartment}
+                onDeactivate={onDeactivateDepartment}
+                onReactivate={onReactivateDepartment}
               />
             ))}
           </div>

@@ -15,7 +15,8 @@ import {
   X,
   Edit2,
   Plus,
-  Trash2,
+  Power,
+  RotateCcw,
   ArrowRightLeft,
   ChevronRight,
   Info,
@@ -39,7 +40,8 @@ export interface DepartmentDetailsPanelProps {
   onEdit: (dept: DepartmentItem) => void;
   onAddSubDepartment: (parentDept: DepartmentItem) => void;
   onMove: (dept: DepartmentItem) => void;
-  onDelete: (dept: DepartmentItem) => void;
+  onDeactivate?: (dept: DepartmentItem) => void;
+  onReactivate?: (dept: DepartmentItem) => void;
 }
 
 const DetailsContent: React.FC<{
@@ -51,7 +53,8 @@ const DetailsContent: React.FC<{
   onEdit: (dept: DepartmentItem) => void;
   onAddSubDepartment: (parentDept: DepartmentItem) => void;
   onMove: (dept: DepartmentItem) => void;
-  onDelete: (dept: DepartmentItem) => void;
+  onDeactivate?: (dept: DepartmentItem) => void;
+  onReactivate?: (dept: DepartmentItem) => void;
 }> = ({
   department,
   allDepartments,
@@ -61,7 +64,8 @@ const DetailsContent: React.FC<{
   onEdit,
   onAddSubDepartment,
   onMove,
-  onDelete,
+  onDeactivate,
+  onReactivate,
 }) => {
     if (isLoading && !department) {
       return (
@@ -206,6 +210,13 @@ const DetailsContent: React.FC<{
                   </span>
                 </dd>
               </div>
+
+              <div className="flex items-center justify-between gap-2">
+                <dt className="text-[#6B7280] dark:text-[#94A3B8]">Active Members</dt>
+                <dd className="font-mono font-semibold text-[#111827] dark:text-[#F8FAFC] tabular-nums">
+                  {typeof department.memberCount === 'number' ? department.memberCount : 0}
+                </dd>
+              </div>
             </dl>
           </section>
 
@@ -317,8 +328,14 @@ const DetailsContent: React.FC<{
               type="button"
               variant="secondary"
               size="md"
+              disabled={!department.isActive}
               onClick={() => onAddSubDepartment(department)}
               leftIcon={<Plus className="w-3.5 h-3.5" />}
+              title={
+                department.isActive
+                  ? 'Add Sub-Department'
+                  : 'Reactivate department before adding sub-departments'
+              }
             >
               Add Sub-Department
             </Button>
@@ -334,21 +351,35 @@ const DetailsContent: React.FC<{
             >
               Move Department
             </Button>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => onDelete(department)}
-              leftIcon={<Trash2 className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />}
-              className="text-rose-600 dark:text-rose-400 hover:border-rose-300 dark:hover:border-rose-500/40"
-              title={
-                hasChildren
-                  ? 'Cannot delete department with active sub-departments'
-                  : 'Delete Department'
-              }
-            >
-              Delete Department
-            </Button>
+            {department.isActive ? (
+              onDeactivate && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onDeactivate(department)}
+                  leftIcon={<Power className="w-3.5 h-3.5 text-rose-600 dark:text-rose-400" />}
+                  className="text-rose-600 dark:text-rose-400 hover:border-rose-300 dark:hover:border-rose-500/40"
+                  title="Deactivate Department (preserves historical records)"
+                >
+                  Deactivate
+                </Button>
+              )
+            ) : (
+              onReactivate && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onReactivate(department)}
+                  leftIcon={<RotateCcw className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-400" />}
+                  className="text-emerald-700 dark:text-emerald-400 hover:border-emerald-300 dark:hover:border-emerald-500/40"
+                  title="Reactivate Department"
+                >
+                  Reactivate
+                </Button>
+              )
+            )}
           </div>
         </div>
       </div>
@@ -365,7 +396,8 @@ export const DepartmentDetailsPanel: React.FC<DepartmentDetailsPanelProps> = ({
   onEdit,
   onAddSubDepartment,
   onMove,
-  onDelete,
+  onDeactivate,
+  onReactivate,
 }) => {
   useEffect(() => {
     if (!department) return;
@@ -385,7 +417,8 @@ export const DepartmentDetailsPanel: React.FC<DepartmentDetailsPanelProps> = ({
     onEdit,
     onAddSubDepartment,
     onMove,
-    onDelete,
+    onDeactivate,
+    onReactivate,
   };
 
   if (asDrawer) {

@@ -9,7 +9,10 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { ArrowRightLeft } from 'lucide-react';
 import { DepartmentItem } from '../types.js';
-import { getDescendantDepartmentIds } from '../services/department.client.js';
+import {
+  getDescendantDepartmentIds,
+  hasActiveDepartmentLineage,
+} from '../services/department.client.js';
 import {
   Modal,
   Button,
@@ -56,6 +59,7 @@ export const MoveDepartmentModal: React.FC<MoveDepartmentModalProps> = ({
       .filter(
         (d) =>
           d.organizationId === department.organizationId &&
+          hasActiveDepartmentLineage(allDepartments, d.id) &&
           d.id !== department.id &&
           !descendantIds.has(d.id)
       )

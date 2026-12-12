@@ -457,8 +457,12 @@ export const updateOrganizationSettingsSchema = z.object({
   industry: z.string().max(100).optional(),
   sector: organizationSectorEnum.optional(),
   domain: z.string().min(3).max(120).optional().or(z.literal('')).nullable(),
-  logoUrl: z.string().url().optional().nullable(),
-  countryCode: z.string().length(2).optional(),
+  logoUrl: z
+    .union([z.string().url('Logo URL must be a valid URL'), z.literal('')])
+    .optional()
+    .nullable()
+    .transform((v) => (v === '' ? null : v)),
+  countryCode: z.string().length(2).optional().transform((v) => v?.toUpperCase()),
 
   // HR, Localization & Work Modalities
   currency: z.string().length(3).optional().transform((v) => v?.toUpperCase()),
@@ -497,7 +501,11 @@ export const updateOrganizationSchema = z.object({
   legalName: z.string().max(255).optional().nullable(),
   taxId: z.string().max(64).optional().nullable(),
   domain: z.string().min(3).max(120).optional().or(z.literal('')).nullable(),
-  logoUrl: z.string().url().optional().nullable(),
+  logoUrl: z
+    .union([z.string().url('Logo URL must be a valid URL'), z.literal('')])
+    .optional()
+    .nullable()
+    .transform((v) => (v === '' ? null : v)),
   industry: z.string().max(100).optional(),
   sector: organizationSectorEnum.optional(),
   tier: organizationTierEnum.optional(),

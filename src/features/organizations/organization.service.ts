@@ -568,10 +568,26 @@ export class OrganizationService {
             id: row.id,
             name: row.name,
             code: row.code || 'ORG',
+            slug: row.slug,
+            legalName: row.legal_name ?? null,
+            taxId: row.tax_id ?? null,
+            logoUrl: row.logo_url ?? null,
+            status: row.status,
             isActive: row.is_active !== undefined ? row.is_active : true,
             industry: row.industry,
-            domain: row.domain,
+            sector: row.sector,
+            domain: row.domain ?? null,
+            tier: row.tier || row.plan_tier,
             planTier: row.plan_tier || row.tier,
+            currency: row.currency,
+            timezone: row.timezone,
+            countryCode: row.country_code,
+            defaultPayFrequency: row.default_pay_frequency,
+            supportedWorkModes: row.supported_work_modes,
+            statutoryIds: row.statutory_ids,
+            settings: row.settings,
+            modules: row.modules,
+            primaryContactId: row.primary_contact_id ?? null,
             adminName: row.admin_name,
             adminEmail: row.admin_email,
             adminUsername: row.admin_username,
@@ -782,6 +798,11 @@ export class OrganizationService {
       if (data.taxId !== undefined) rpcPayload.tax_id = data.taxId;
       if (data.domain !== undefined) rpcPayload.domain = data.domain;
       if (data.logoUrl !== undefined) rpcPayload.logo_url = data.logoUrl;
+      if (data.industry !== undefined) rpcPayload.industry = data.industry;
+      if (data.sector !== undefined) rpcPayload.sector = data.sector;
+      if (data.currency !== undefined) rpcPayload.currency = data.currency;
+      if (data.timezone !== undefined) rpcPayload.timezone = data.timezone;
+      if (data.countryCode !== undefined) rpcPayload.country_code = data.countryCode;
       if (data.defaultPayFrequency !== undefined) rpcPayload.default_pay_frequency = data.defaultPayFrequency;
       if (data.supportedWorkModes !== undefined) rpcPayload.supported_work_modes = data.supportedWorkModes;
       if (data.settings !== undefined) rpcPayload.settings = mergedSettings;
@@ -793,6 +814,11 @@ export class OrganizationService {
       if (data.taxId !== undefined) auditNewValues.taxId = data.taxId;
       if (data.domain !== undefined) auditNewValues.domain = data.domain;
       if (data.logoUrl !== undefined) auditNewValues.logoUrl = data.logoUrl;
+      if (data.industry !== undefined) auditNewValues.industry = data.industry;
+      if (data.sector !== undefined) auditNewValues.sector = data.sector;
+      if (data.currency !== undefined) auditNewValues.currency = data.currency;
+      if (data.timezone !== undefined) auditNewValues.timezone = data.timezone;
+      if (data.countryCode !== undefined) auditNewValues.countryCode = data.countryCode;
       if (data.defaultPayFrequency !== undefined) auditNewValues.defaultPayFrequency = data.defaultPayFrequency;
       if (data.supportedWorkModes !== undefined) auditNewValues.supportedWorkModes = data.supportedWorkModes;
       if (data.settings !== undefined) auditNewValues.settings = data.settings;
@@ -825,6 +851,7 @@ export class OrganizationService {
       sector: data.sector ?? existing.sector,
       currency: data.currency ?? existing.currency,
       timezone: data.timezone ?? existing.timezone,
+      countryCode: data.countryCode ?? existing.countryCode,
       defaultPayFrequency: data.defaultPayFrequency ?? existing.defaultPayFrequency,
       supportedWorkModes: data.supportedWorkModes ?? existing.supportedWorkModes,
       statutoryIds: mergedStatutoryIds,
@@ -846,6 +873,11 @@ export class OrganizationService {
               tax_id: updated.taxId,
               domain: updated.domain,
               logo_url: updated.logoUrl,
+              industry: updated.industry,
+              sector: updated.sector,
+              currency: updated.currency,
+              timezone: updated.timezone,
+              country_code: updated.countryCode,
               default_pay_frequency: updated.defaultPayFrequency,
               supported_work_modes: updated.supportedWorkModes,
               statutory_ids: updated.statutoryIds,
@@ -869,7 +901,7 @@ export class OrganizationService {
     data: UpdateOrganizationInput,
     scopeTenantId?: string,
     trustedActor?: TrustedActor,
-    auditOverride?: { operation?: 'UPDATE_ORG' | 'SUSPEND_ORG'; oldValues?: Record<string, any> | null; newValues?: Record<string, any> | null }
+    auditOverride?: { operation?: 'UPDATE_ORG' | 'SUSPEND_ORG' | 'REACTIVATE_ORG'; oldValues?: Record<string, any> | null; newValues?: Record<string, any> | null }
   ): Promise<Organization | undefined> {
     if (scopeTenantId && scopeTenantId !== id) {
       throw new Error('Tenant isolation violation: Access denied to this organization.');
@@ -879,21 +911,82 @@ export class OrganizationService {
     if (!existing) return undefined;
 
     let updatedModules = existing.modules;
+    let resolvedModuleIds: string[] | null = null;
     if (data.modules) {
       const { resolvedModules } = resolveModuleDependencies(data.modules);
       updatedModules = resolvedModules;
-
-      // Update module entities in db
-      const moduleIds: string[] = [];
+      resolvedModuleIds = [];
       for (const code of resolvedModules) {
         const mod = Array.from(db.modules.values()).find((m) => m.code === code);
-        if (mod) moduleIds.push(mod.id);
+        if (mod) resolvedModuleIds.push(mod.id);
       }
-      db.setTenantModules(id, moduleIds);
     }
 
     const tier = data.tier ?? data.planTier ?? existing.tier ?? existing.planTier;
-    const status = data.status ?? (data.status ? (data.status === 'Active' ? 'Active' : 'Suspended') : existing.status);
+    const status = data.status ?? existing.status;
+    const isActive = status ? status === 'Active' : existing.isActive;
+
+    const currentSettings = existing.settings || DEFAULT_ORGANIZATION_SETTINGS;
+    const mergedSettings = data.settings
+      ? {
+          payroll: { ...currentSettings.payroll, ...(data.settings.payroll || {}) },
+          timeAndAttendance: { ...currentSettings.timeAndAttendance, ...(data.settings.timeAndAttendance || {}) },
+          leaves: { ...currentSettings.leaves, ...(data.settings.leaves || {}) },
+          security: { ...currentSettings.security, ...(data.settings.security || {}) },
+        }
+      : existing.settings;
+
+    // Execute atomic PG update + audit RPC BEFORE mutating in-memory db (no split-brain on RPC failure)
+    if (trustedActor) {
+      const rpcPayload: Record<string, any> = {};
+      if (data.name !== undefined) rpcPayload.name = data.name;
+      if (data.code !== undefined) rpcPayload.code = data.code.toUpperCase();
+      if (data.slug !== undefined) rpcPayload.slug = data.slug;
+      if (data.tier !== undefined || data.planTier !== undefined) rpcPayload.tier = tier;
+      if (data.status !== undefined) {
+        rpcPayload.status = status;
+        rpcPayload.is_active = isActive;
+      }
+      if (data.startDate !== undefined) rpcPayload.start_date = data.startDate;
+      if (data.endDate !== undefined) rpcPayload.end_date = data.endDate;
+      if (data.modules !== undefined) rpcPayload.modules = updatedModules;
+      if (data.primaryContactId !== undefined) rpcPayload.primary_contact_id = data.primaryContactId;
+      if (data.legalName !== undefined) rpcPayload.legal_name = data.legalName;
+      if (data.taxId !== undefined) rpcPayload.tax_id = data.taxId;
+      if (data.domain !== undefined) rpcPayload.domain = data.domain;
+      if (data.logoUrl !== undefined) rpcPayload.logo_url = data.logoUrl;
+      if (data.industry !== undefined) rpcPayload.industry = data.industry;
+      if (data.sector !== undefined) rpcPayload.sector = data.sector;
+      if (data.currency !== undefined) rpcPayload.currency = data.currency;
+      if (data.timezone !== undefined) rpcPayload.timezone = data.timezone;
+      if (data.countryCode !== undefined) rpcPayload.country_code = data.countryCode;
+      if (data.defaultPayFrequency !== undefined) rpcPayload.default_pay_frequency = data.defaultPayFrequency;
+      if (data.supportedWorkModes !== undefined) rpcPayload.supported_work_modes = data.supportedWorkModes;
+      if (data.settings !== undefined) rpcPayload.settings = mergedSettings;
+
+      await auditLogsService.executeAuditedOrganizationMutation({
+        operation: auditOverride?.operation || 'UPDATE_ORG',
+        organizationId: id,
+        payload: rpcPayload,
+        audit: {
+          organizationId: id,
+          actor: trustedActor,
+          module: 'ORGANIZATION',
+          entityType: 'organizations',
+          entityId: id,
+          action: 'UPDATE',
+          oldValues: auditOverride?.oldValues !== undefined ? auditOverride.oldValues : null,
+          newValues:
+            auditOverride?.newValues !== undefined
+              ? auditOverride.newValues
+              : { id, name: data.name ?? existing.name, status, tier },
+        },
+      });
+    }
+
+    if (resolvedModuleIds) {
+      db.setTenantModules(id, resolvedModuleIds);
+    }
 
     const updated = db.updateTenant(id, {
       name: data.name ?? existing.name,
@@ -908,14 +1001,14 @@ export class OrganizationService {
       tier,
       planTier: tier,
       status: status as any,
-      isActive: status ? status === 'Active' : existing.isActive,
+      isActive,
       currency: data.currency ?? existing.currency,
       timezone: data.timezone ?? existing.timezone,
       countryCode: data.countryCode ?? existing.countryCode,
       defaultPayFrequency: data.defaultPayFrequency ?? existing.defaultPayFrequency,
       supportedWorkModes: data.supportedWorkModes ?? existing.supportedWorkModes,
       statutoryIds: data.statutoryIds ?? existing.statutoryIds,
-      settings: data.settings ? { ...(existing.settings || DEFAULT_ORGANIZATION_SETTINGS), ...data.settings } : existing.settings,
+      settings: mergedSettings,
       primaryContactId: data.primaryContactId !== undefined ? data.primaryContactId : existing.primaryContactId,
       startDate: data.startDate !== undefined ? data.startDate : existing.startDate,
       endDate: data.endDate !== undefined ? data.endDate : existing.endDate,
@@ -927,11 +1020,8 @@ export class OrganizationService {
 
     if (!updated) return undefined;
 
-    // Keep admin profile in db.profiles in sync
     if (data.admin) {
-      const tenantProfiles = Array.from(db.profiles.values()).filter(
-        (p) => p.tenantId === id
-      );
+      const tenantProfiles = Array.from(db.profiles.values()).filter((p) => p.tenantId === id);
       const adminProfile = tenantProfiles.find((p) => p.isTenantAdmin || p.isSuperAdmin);
       if (adminProfile) {
         if (data.admin.fullName) adminProfile.fullName = data.admin.fullName;
@@ -940,31 +1030,7 @@ export class OrganizationService {
       }
     }
 
-    // WP3-POST-01 (Strategy A): Execute atomic PG update + audit RPC
-    if (trustedActor) {
-      await auditLogsService.executeAuditedOrganizationMutation({
-        operation: auditOverride?.operation || 'UPDATE_ORG',
-        organizationId: id,
-        payload: {
-          name: updated.name,
-          status: updated.status || (updated.isActive ? 'Active' : 'Suspended'),
-          is_active: updated.isActive,
-        },
-        audit: {
-          organizationId: id,
-          actor: trustedActor,
-          module: 'ORGANIZATION',
-          entityType: 'organizations',
-          entityId: id,
-          action: 'UPDATE',
-          oldValues: auditOverride?.oldValues !== undefined ? auditOverride.oldValues : null,
-          newValues:
-            auditOverride?.newValues !== undefined
-              ? auditOverride.newValues
-              : { id, name: updated.name, status: updated.status, tier: updated.tier },
-        },
-      });
-    } else {
+    if (!trustedActor) {
       try {
         const supabase = getSupabaseClient();
         await withSupabaseTimeout(
@@ -972,7 +1038,14 @@ export class OrganizationService {
             .from('organizations')
             .update({
               name: updated.name,
+              code: updated.code,
+              slug: updated.slug,
+              tier: updated.tier,
+              status: updated.status,
               is_active: updated.isActive,
+              start_date: updated.startDate,
+              end_date: updated.endDate,
+              modules: updated.modules,
             })
             .eq('id', id)
         );
@@ -1036,10 +1109,23 @@ export class OrganizationService {
    * Suspends an organization in the database
    */
   public async suspendOrganization(id: string, trustedActor?: TrustedActor): Promise<Organization | undefined> {
+    const existing = db.getTenantById(id);
     return this.updateOrganization(id, { status: 'Suspended' }, undefined, trustedActor, {
       operation: 'SUSPEND_ORG',
-      oldValues: { status: 'Active' },
+      oldValues: { status: existing?.status || 'Active' },
       newValues: { status: 'Suspended' },
+    });
+  }
+
+  /**
+   * Reactivates a suspended organization in the database (SuperAdmin only)
+   */
+  public async reactivateOrganization(id: string, trustedActor?: TrustedActor): Promise<Organization | undefined> {
+    const existing = db.getTenantById(id);
+    return this.updateOrganization(id, { status: 'Active' }, undefined, trustedActor, {
+      operation: 'REACTIVATE_ORG',
+      oldValues: { status: existing?.status || 'Suspended' },
+      newValues: { status: 'Active' },
     });
   }
 
@@ -1092,31 +1178,112 @@ export class OrganizationService {
   // ============================================================================
 
   /**
-   * Retrieves all active supported countries/jurisdictions
+   * Helper: returns true only when running under offline Vitest isolation where hosted Supabase is intentionally blocked.
+   */
+  private isOfflineTestIsolationError(err: unknown): boolean {
+    const msg = err instanceof Error ? err.message : String(err ?? '');
+    return msg.includes('Offline Test Isolation Error');
+  }
+
+  /**
+   * Retrieves all active supported countries/jurisdictions (PostgreSQL authoritative when live)
    */
   public async getCountries(): Promise<Country[]> {
+    try {
+      const supabase = getSupabaseClient();
+      const res = await withSupabaseTimeout<SupabaseResult<any[]>>(
+        supabase.from('countries').select('*').eq('is_active', true).order('code', { ascending: true })
+      );
+      if (res && !res.error && Array.isArray(res.data) && res.data.length > 0) {
+        return res.data.map((row) => ({
+          code: row.code,
+          name: row.name,
+          isActive: row.is_active !== false,
+          currency: row.currency || (row.code === 'PH' ? 'PHP' : row.code === 'SG' ? 'SGD' : 'USD'),
+          defaultTimezone: row.default_timezone || (row.code === 'PH' ? 'Asia/Manila' : row.code === 'SG' ? 'Asia/Singapore' : 'America/New_York'),
+        }));
+      }
+    } catch (err) {
+      if (!this.isOfflineTestIsolationError(err)) throw err;
+    }
     return db.getCountries();
   }
 
   /**
-   * Retrieves statutory identifier definitions filtered by country code
+   * Retrieves statutory identifier definitions filtered by country code (PostgreSQL authoritative when live)
    */
   public async getStatutoryDefinitions(countryCode?: string): Promise<StatutoryIdentifierDefinition[]> {
+    try {
+      const supabase = getSupabaseClient();
+      let query = supabase
+        .from('statutory_identifier_definitions')
+        .select('*')
+        .eq('is_active', true)
+        .order('display_order', { ascending: true });
+      if (countryCode) {
+        query = query.eq('country_code', countryCode.toUpperCase());
+      }
+      const res = await withSupabaseTimeout<SupabaseResult<any[]>>(query);
+      if (res && !res.error && Array.isArray(res.data)) {
+        return res.data.map((row) => ({
+          id: row.id,
+          countryCode: row.country_code,
+          identifierKey: row.identifier_key,
+          label: row.label,
+          description: row.description ?? undefined,
+          authorityName: row.authority_name ?? undefined,
+          validationConfig: row.validation_config || {},
+          inputConfig: row.input_config || {},
+          isRequired: Boolean(row.is_required),
+          isActive: row.is_active !== false,
+          displayOrder: Number(row.display_order ?? 0),
+        }));
+      }
+    } catch (err) {
+      if (!this.isOfflineTestIsolationError(err)) throw err;
+    }
     return db.getStatutoryDefinitions(countryCode);
   }
 
   /**
-   * Retrieves all registered legal entities for an organization
+   * Retrieves all registered legal entities for an organization (PostgreSQL authoritative when live)
    */
   public async getLegalEntities(orgId: string, scopeTenantId?: string): Promise<OrganizationLegalEntity[]> {
     if (scopeTenantId && scopeTenantId !== orgId) {
       throw new Error('Tenant isolation violation: Access denied to this organization.');
     }
+    try {
+      const supabase = getSupabaseClient();
+      const res = await withSupabaseTimeout<SupabaseResult<any[]>>(
+        supabase
+          .from('organization_legal_entities')
+          .select('*')
+          .eq('organization_id', orgId)
+          .order('is_primary', { ascending: false })
+          .order('created_at', { ascending: true })
+      );
+      if (res && !res.error && Array.isArray(res.data)) {
+        return res.data.map((row) => ({
+          id: row.id,
+          organizationId: row.organization_id,
+          legalName: row.legal_name,
+          tradingName: row.trading_name ?? undefined,
+          countryCode: row.country_code,
+          registrationNumber: row.registration_number ?? undefined,
+          isPrimary: Boolean(row.is_primary),
+          status: row.status || 'Active',
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        }));
+      }
+    } catch (err) {
+      if (!this.isOfflineTestIsolationError(err)) throw err;
+    }
     return db.getLegalEntitiesByOrg(orgId);
   }
 
   /**
-   * Retrieves a single legal entity by ID with tenant scoping
+   * Retrieves a single legal entity by ID with tenant scoping (PostgreSQL authoritative when live)
    */
   public async getLegalEntityById(
     orgId: string,
@@ -1125,6 +1292,35 @@ export class OrganizationService {
   ): Promise<OrganizationLegalEntity | undefined> {
     if (scopeTenantId && scopeTenantId !== orgId) {
       throw new Error('Tenant isolation violation: Access denied to this organization.');
+    }
+    try {
+      const supabase = getSupabaseClient();
+      const res = await withSupabaseTimeout<SupabaseResult<any>>(
+        supabase
+          .from('organization_legal_entities')
+          .select('*')
+          .eq('id', entityId)
+          .eq('organization_id', orgId)
+          .maybeSingle()
+      );
+      if (res && !res.error) {
+        if (!res.data) return undefined;
+        const row = res.data;
+        return {
+          id: row.id,
+          organizationId: row.organization_id,
+          legalName: row.legal_name,
+          tradingName: row.trading_name ?? undefined,
+          countryCode: row.country_code,
+          registrationNumber: row.registration_number ?? undefined,
+          isPrimary: Boolean(row.is_primary),
+          status: row.status || 'Active',
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+        };
+      }
+    } catch (err) {
+      if (!this.isOfflineTestIsolationError(err)) throw err;
     }
     const entity = db.getLegalEntityById(entityId);
     if (!entity || entity.organizationId !== orgId) return undefined;
@@ -1288,36 +1484,56 @@ export class OrganizationService {
   }
 
   /**
-   * Deletes a non-primary legal entity
+   * Deletes a non-primary legal entity atomically with WP3 audit logging
    */
   public async deleteLegalEntity(
     orgId: string,
     entityId: string,
-    scopeTenantId?: string
+    scopeTenantId?: string,
+    trustedActor?: TrustedActor
   ): Promise<boolean> {
     if (scopeTenantId && scopeTenantId !== orgId) {
       throw new Error('Tenant isolation violation: Access denied.');
     }
-    const existing = db.getLegalEntityById(entityId);
+    const existing = await this.getLegalEntityById(orgId, entityId, scopeTenantId);
     if (!existing || existing.organizationId !== orgId) return false;
     if (existing.isPrimary) {
       throw new Error('Cannot delete primary legal entity. Designate another entity as primary first.');
     }
 
-    const deleted = db.deleteLegalEntity(entityId);
-    try {
-      const supabase = getSupabaseClient();
-      await withSupabaseTimeout(
-        supabase.from('organization_legal_entities').delete().eq('id', entityId)
-      );
-    } catch (err) {
-      console.warn('Supabase deleteLegalEntity warning:', err);
+    if (trustedActor) {
+      await auditLogsService.executeAuditedOrganizationMutation({
+        operation: 'DELETE_LEGAL_ENTITY',
+        organizationId: orgId,
+        payload: { id: entityId },
+        audit: {
+          organizationId: orgId,
+          actor: trustedActor,
+          module: 'ORGANIZATION',
+          entityType: 'organization_legal_entities',
+          entityId,
+          action: 'DELETE',
+          oldValues: { id: entityId, legalName: existing.legalName, countryCode: existing.countryCode },
+          newValues: null,
+        },
+      });
+    } else {
+      try {
+        const supabase = getSupabaseClient();
+        await withSupabaseTimeout(
+          supabase.from('organization_legal_entities').delete().eq('id', entityId).eq('organization_id', orgId)
+        );
+      } catch (err) {
+        if (!this.isOfflineTestIsolationError(err)) throw err;
+      }
     }
-    return deleted;
+
+    db.deleteLegalEntity(entityId);
+    return true;
   }
 
   /**
-   * Retrieves all statutory registrations for a legal entity (with masked values)
+   * Retrieves all statutory registrations for a legal entity (with masked values; PostgreSQL authoritative when live)
    */
   public async getStatutoryRegistrations(
     orgId: string,
@@ -1327,9 +1543,44 @@ export class OrganizationService {
     if (scopeTenantId && scopeTenantId !== orgId) {
       throw new Error('Tenant isolation violation: Access denied.');
     }
-    const entity = db.getLegalEntityById(entityId);
+    const entity = await this.getLegalEntityById(orgId, entityId, scopeTenantId);
     if (!entity || entity.organizationId !== orgId) {
       throw new Error(`Legal entity '${entityId}' not found in organization '${orgId}'`);
+    }
+
+    try {
+      const supabase = getSupabaseClient();
+      const res = await withSupabaseTimeout<SupabaseResult<any[]>>(
+        supabase
+          .from('organization_statutory_registrations')
+          .select('*')
+          .eq('legal_entity_id', entityId)
+          .order('created_at', { ascending: true })
+      );
+      if (res && !res.error && Array.isArray(res.data)) {
+        const defs = await this.getStatutoryDefinitions();
+        const defMap = new Map(defs.map((d) => [d.id, d]));
+        return res.data.map((row) => ({
+          id: row.id,
+          legalEntityId: row.legal_entity_id,
+          identifierDefinitionId: row.identifier_definition_id,
+          countryCode: row.country_code,
+          jurisdictionCode: row.jurisdiction_code ?? undefined,
+          encryptedValue: row.encrypted_value,
+          encryptionKeyVersion: row.encryption_key_version || 'v1',
+          maskedValue: row.masked_value,
+          registrationStatus: row.registration_status || 'Active',
+          effectiveDate: row.effective_date ?? undefined,
+          expirationDate: row.expiration_date ?? undefined,
+          createdAt: row.created_at,
+          updatedAt: row.updated_at,
+          createdBy: row.created_by ?? undefined,
+          updatedBy: row.updated_by ?? undefined,
+          definition: defMap.get(row.identifier_definition_id),
+        }));
+      }
+    } catch (err) {
+      if (!this.isOfflineTestIsolationError(err)) throw err;
     }
 
     return db.getStatutoryRegistrations(entityId);
@@ -1467,13 +1718,13 @@ export class OrganizationService {
       }
     }
 
-    // If primary legal entity, sync into tenant.statutoryIds for backward compatibility
+    // Sync ONLY maskedValue (never plaintext) to tenant.statutoryIds for display compatibility (ORG-12)
     if (entity.isPrimary) {
       const tenant = db.getTenantById(orgId);
       if (tenant) {
         tenant.statutoryIds = {
           ...(tenant.statutoryIds || {}),
-          [definition.identifierKey.toLowerCase()]: input.value,
+          [definition.identifierKey.toLowerCase()]: maskedValue,
         };
       }
     }
@@ -1505,11 +1756,21 @@ export class OrganizationService {
     const existing = db.getStatutoryRegistrationById(regId);
     if (!existing || existing.legalEntityId !== entityId) return undefined;
 
+    const definition = db.statutoryDefinitions.get(existing.identifierDefinitionId);
+
     let encryptedValue = existing.encryptedValue;
     let keyVersion = existing.encryptionKeyVersion;
     let maskedValue = existing.maskedValue;
 
     if (input.value) {
+      if (definition?.validationConfig?.regex) {
+        const regex = new RegExp(definition.validationConfig.regex);
+        if (!regex.test(input.value)) {
+          throw new Error(
+            `Invalid format for ${definition.label}. Expected format matching ${definition.validationConfig.placeholder || definition.validationConfig.regex}`
+          );
+        }
+      }
       const enc = encryptionService.encrypt(input.value);
       encryptedValue = enc.encryptedValue;
       keyVersion = enc.keyVersion;
@@ -1550,12 +1811,11 @@ export class OrganizationService {
     }
 
     if (input.value && entity.isPrimary) {
-      const def = db.statutoryDefinitions.get(existing.identifierDefinitionId);
       const tenant = db.getTenantById(orgId);
-      if (def && tenant) {
+      if (definition && tenant) {
         tenant.statutoryIds = {
           ...(tenant.statutoryIds || {}),
-          [def.identifierKey.toLowerCase()]: input.value,
+          [definition.identifierKey.toLowerCase()]: maskedValue,
         };
       }
     }
@@ -1574,8 +1834,6 @@ export class OrganizationService {
       expirationDate: input.expirationDate !== undefined ? input.expirationDate : existing.expirationDate,
       updatedBy: actorId,
     });
-
-    const def = db.statutoryDefinitions.get(updated.identifierDefinitionId);
 
     if (!trustedActor) {
       try {
@@ -1596,46 +1854,64 @@ export class OrganizationService {
             .eq('id', regId)
         );
       } catch (err) {
-        console.warn('Supabase update statutory registration warning:', err);
+        if (!this.isOfflineTestIsolationError(err)) throw err;
       }
     }
 
     return {
       ...updated,
-      definition: def,
+      definition,
     };
   }
 
   /**
-   * Deletes a statutory registration
+   * Deletes a statutory registration atomically with WP3 audit logging
    */
   public async deleteStatutoryRegistration(
     orgId: string,
     entityId: string,
     regId: string,
-    scopeTenantId?: string
+    scopeTenantId?: string,
+    trustedActor?: TrustedActor
   ): Promise<boolean> {
     if (scopeTenantId && scopeTenantId !== orgId) {
       throw new Error('Tenant isolation violation: Access denied.');
     }
-    const entity = db.getLegalEntityById(entityId);
+    const entity = await this.getLegalEntityById(orgId, entityId, scopeTenantId);
     if (!entity || entity.organizationId !== orgId) return false;
 
     const existing = db.getStatutoryRegistrationById(regId);
-    if (!existing || existing.legalEntityId !== entityId) return false;
+    if (existing && existing.legalEntityId !== entityId) return false;
 
-    const deleted = db.deleteStatutoryRegistration(regId);
-
-    try {
-      const supabase = getSupabaseClient();
-      await withSupabaseTimeout(
-        supabase.from('organization_statutory_registrations').delete().eq('id', regId)
-      );
-    } catch (err) {
-      console.warn('Supabase delete statutory registration warning:', err);
+    if (trustedActor) {
+      await auditLogsService.executeAuditedOrganizationMutation({
+        operation: 'DELETE_STATUTORY_REG',
+        organizationId: orgId,
+        payload: { id: regId },
+        audit: {
+          organizationId: orgId,
+          actor: trustedActor,
+          module: 'ORGANIZATION',
+          entityType: 'organization_statutory_registrations',
+          entityId: regId,
+          action: 'DELETE',
+          oldValues: existing ? { id: regId, legalEntityId: entityId, maskedValue: existing.maskedValue } : { id: regId },
+          newValues: null,
+        },
+      });
+    } else {
+      try {
+        const supabase = getSupabaseClient();
+        await withSupabaseTimeout(
+          supabase.from('organization_statutory_registrations').delete().eq('id', regId).eq('legal_entity_id', entityId)
+        );
+      } catch (err) {
+        if (!this.isOfflineTestIsolationError(err)) throw err;
+      }
     }
 
-    return deleted;
+    db.deleteStatutoryRegistration(regId);
+    return true;
   }
 }
 

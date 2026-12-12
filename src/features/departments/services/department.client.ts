@@ -118,15 +118,33 @@ export async function updateDepartment(id: string, data: UpdateDepartmentInput):
   return json.data || json.department;
 }
 
-export async function deleteDepartment(id: string): Promise<void> {
-  const res = await authFetch(`/api/departments/${id}`, {
-    method: 'DELETE',
+export async function deactivateDepartment(id: string, reason?: string): Promise<Department> {
+  const res = await authFetch(`/api/departments/${id}/deactivate`, {
+    method: 'POST',
+    body: JSON.stringify(reason ? { reason } : {}),
   });
 
   if (!res.ok) {
     const errorData = await res.json().catch(() => ({}));
-    throw new Error(errorData.error || `HTTP ${res.status}: Failed to delete department`);
+    throw new Error(errorData.error || `HTTP ${res.status}: Failed to deactivate department`);
   }
+
+  const json = await res.json();
+  return json.data || json.department;
+}
+
+export async function reactivateDepartment(id: string): Promise<Department> {
+  const res = await authFetch(`/api/departments/${id}/reactivate`, {
+    method: 'POST',
+  });
+
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}));
+    throw new Error(errorData.error || `HTTP ${res.status}: Failed to reactivate department`);
+  }
+
+  const json = await res.json();
+  return json.data || json.department;
 }
 
 export async function fetchDepartmentTree(organizationId?: string): Promise<DepartmentNode[]> {
@@ -233,6 +251,7 @@ export function buildDepartmentTreeFromItems(items: DepartmentItem[]): Departmen
       headUserEmail: item.headUserEmail,
       depthLabel: item.depthLabel,
       childrenCount: item.childrenCount,
+      memberCount: item.memberCount,
       children: [],
     });
   }
@@ -287,4 +306,25 @@ export function getDescendantDepartmentIds(
   }
 
   return descendants;
+}
+
+/**
+ * F-05: Returns true ONLY when deptId and every ancestor up to root are active.
+ * Cycle-safe via visited Set.
+ */
+export function hasActiveDepartmentLineage(
+  allDepartments: Pick<DepartmentItem, 'id' | 'parentDepartmentId' | 'isActive'>[],
+  deptId: string
+): boolean {
+  const byId = new Map(allDepartments.map((d) => [d.id, d]));
+  const visited = new Set<string>();
+  let currentId: string | null = deptId;
+  while (currentId) {
+    if (visited.has(currentId)) return false;
+    visited.add(currentId);
+    const node = byId.get(currentId);
+    if (!node || node.isActive === false) return false;
+    currentId = node.parentDepartmentId;
+  }
+  return visited.size > 0;
 }

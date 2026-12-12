@@ -17,7 +17,8 @@ export interface DepartmentTableProps {
   isLoading?: boolean;
   onSelect?: (dept: DepartmentItem) => void;
   onEdit: (dept: DepartmentItem) => void;
-  onDelete: (dept: DepartmentItem) => void;
+  onDeactivate?: (dept: DepartmentItem) => void;
+  onReactivate?: (dept: DepartmentItem) => void;
   onAddSubDepartment: (parentDept: DepartmentItem) => void;
   onMove?: (dept: DepartmentItem) => void;
   startIndex?: number;
@@ -30,7 +31,8 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
   isLoading = false,
   onSelect,
   onEdit,
-  onDelete,
+  onDeactivate,
+  onReactivate,
   onAddSubDepartment,
   onMove,
   startIndex = 0,
@@ -69,6 +71,7 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
               <th className="py-3 px-4">Hierarchy Depth</th>
               <th className="py-3 px-4">Tree Path</th>
               <th className="py-3 px-4">Department Lead</th>
+              <th className="py-3 px-4">Members</th>
               <th className="py-3 px-4">Status</th>
               <th className="py-3 px-4 text-right">Actions</th>
             </tr>
@@ -82,7 +85,8 @@ export const DepartmentTable: React.FC<DepartmentTableProps> = ({
                 isSelected={selectedDepartmentId === dept.id}
                 onSelect={onSelect}
                 onEdit={onEdit}
-                onDelete={onDelete}
+                onDeactivate={onDeactivate}
+                onReactivate={onReactivate}
                 onAddSubDepartment={onAddSubDepartment}
                 onMove={onMove}
               />

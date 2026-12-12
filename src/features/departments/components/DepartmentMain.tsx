@@ -73,14 +73,15 @@ export const DepartmentMain: React.FC<DepartmentMainProps> = ({
     refresh,
   } = useDepartments();
 
-  const { create, update, remove, isMutating } = useDepartmentMutations();
+  const { create, update, deactivate, reactivate, isMutating } = useDepartmentMutations();
 
   const [viewMode, setViewMode] = useState<'tree' | 'table'>('tree');
   const [pageState, setPageState] = useState<'list' | 'create' | 'edit'>('list');
   const [activeEditingDept, setActiveEditingDept] =
     useState<DepartmentItem | null>(null);
   const [defaultParentId, setDefaultParentId] = useState<string | null>(null);
-  const [pendingDelete, setPendingDelete] = useState<DepartmentItem | null>(null);
+  const [pendingDeactivate, setPendingDeactivate] = useState<DepartmentItem | null>(null);
+  const [pendingReactivate, setPendingReactivate] = useState<DepartmentItem | null>(null);
   const [pendingMove, setPendingMove] = useState<DepartmentItem | null>(null);
 
   const pagination = usePagination(departments, serverPageSize, meta.total);
@@ -110,31 +111,45 @@ export const DepartmentMain: React.FC<DepartmentMainProps> = ({
     setPageState('edit');
   };
 
-  const handleRequestDelete = (target: DepartmentItem | DepartmentNode) => {
+  const handleRequestDeactivate = (target: DepartmentItem | DepartmentNode) => {
     const item = resolveDepartmentItem(target);
-    if (!item) return;
-    if (item.childrenCount > 0) {
-      toast.warning('employees.department_has_children', { name: item.name });
-      return;
-    }
-    setPendingDelete(item);
+    if (!item || !item.isActive) return;
+    setPendingDeactivate(item);
   };
 
-  const handleConfirmDelete = async () => {
-    if (!pendingDelete) return;
+  const handleConfirmDeactivate = async () => {
+    if (!pendingDeactivate) return;
     try {
-      await remove(pendingDelete.id);
-      toast.success('employees.department_deleted', {
-        name: pendingDelete.name,
+      await deactivate(pendingDeactivate.id);
+      toast.info('employees.department_deactivated', {
+        name: pendingDeactivate.name,
       });
-      if (selectedDepartmentId === pendingDelete.id) {
-        selectDepartment(null);
-      }
-      setPendingDelete(null);
+      setPendingDeactivate(null);
       await refresh();
     } catch (err: any) {
-      toast.fromError(err, `Failed to delete department '${pendingDelete.name}'`);
-      setPendingDelete(null);
+      toast.fromError(err, `Failed to deactivate department '${pendingDeactivate.name}'`);
+      setPendingDeactivate(null);
+    }
+  };
+
+  const handleRequestReactivate = (target: DepartmentItem | DepartmentNode) => {
+    const item = resolveDepartmentItem(target);
+    if (!item || item.isActive) return;
+    setPendingReactivate(item);
+  };
+
+  const handleConfirmReactivate = async () => {
+    if (!pendingReactivate) return;
+    try {
+      await reactivate(pendingReactivate.id);
+      toast.success('employees.department_reactivated', {
+        name: pendingReactivate.name,
+      });
+      setPendingReactivate(null);
+      await refresh();
+    } catch (err: any) {
+      toast.fromError(err, `Failed to reactivate department '${pendingReactivate.name}'`);
+      setPendingReactivate(null);
     }
   };
 
@@ -310,7 +325,8 @@ export const DepartmentMain: React.FC<DepartmentMainProps> = ({
               onAddSubDepartment={(parent) => handleOpenCreate(parent.id)}
               onEditDepartment={handleOpenEdit}
               onMoveDepartment={handleRequestMove}
-              onDeleteDepartment={handleRequestDelete}
+              onDeactivateDepartment={handleRequestDeactivate}
+              onReactivateDepartment={handleRequestReactivate}
             />
           </div>
 
@@ -323,7 +339,8 @@ export const DepartmentMain: React.FC<DepartmentMainProps> = ({
             onEdit={handleOpenEdit}
             onAddSubDepartment={(parent) => handleOpenCreate(parent.id)}
             onMove={handleRequestMove}
-            onDelete={handleRequestDelete}
+            onDeactivate={handleRequestDeactivate}
+            onReactivate={handleRequestReactivate}
           />
         </div>
       ) : (
@@ -352,7 +369,8 @@ export const DepartmentMain: React.FC<DepartmentMainProps> = ({
             onSelect={(dept) => selectDepartment(dept.id)}
             onEdit={handleOpenEdit}
             onMove={handleRequestMove}
-            onDelete={handleRequestDelete}
+            onDeactivate={handleRequestDeactivate}
+            onReactivate={handleRequestReactivate}
             onAddSubDepartment={(parent) => handleOpenCreate(parent.id)}
           />
 
@@ -366,24 +384,40 @@ export const DepartmentMain: React.FC<DepartmentMainProps> = ({
             onEdit={handleOpenEdit}
             onAddSubDepartment={(parent) => handleOpenCreate(parent.id)}
             onMove={handleRequestMove}
-            onDelete={handleRequestDelete}
+            onDeactivate={handleRequestDeactivate}
+            onReactivate={handleRequestReactivate}
           />
         </>
       )}
 
-      {/* Universal ConfirmDialog for Department Deletion */}
+      {/* ADR-012 ConfirmDialog for Department Deactivation */}
       <ConfirmDialog
-        isOpen={pendingDelete !== null}
-        onClose={() => setPendingDelete(null)}
-        onConfirm={handleConfirmDelete}
-        title="Delete Department?"
+        isOpen={pendingDeactivate !== null}
+        onClose={() => setPendingDeactivate(null)}
+        onConfirm={handleConfirmDeactivate}
+        title="Deactivate Department?"
         description={
-          pendingDelete
-            ? `"${pendingDelete.name}" (${pendingDelete.code}) will be permanently removed from ${pendingDelete.organizationName}. Departments with active sub-departments cannot be deleted.`
+          pendingDeactivate
+            ? `"${pendingDeactivate.name}" (${pendingDeactivate.code}) will no longer be available for new ordinary assignments. All historical records, relationships, and department identity will be retained, and the department can be reactivated later subject to parent department validation.`
             : ''
         }
-        confirmLabel="Delete Department"
+        confirmLabel="Deactivate Department"
         isDestructive
+        isLoading={isMutating}
+      />
+
+      {/* ADR-012 ConfirmDialog for Department Reactivation */}
+      <ConfirmDialog
+        isOpen={pendingReactivate !== null}
+        onClose={() => setPendingReactivate(null)}
+        onConfirm={handleConfirmReactivate}
+        title="Reactivate Department?"
+        description={
+          pendingReactivate
+            ? `"${pendingReactivate.name}" (${pendingReactivate.code}) will be restored to active operational status with its original ID and historical relationships preserved. Its parent department (if any) must be active.`
+            : ''
+        }
+        confirmLabel="Reactivate Department"
         isLoading={isMutating}
       />
 
