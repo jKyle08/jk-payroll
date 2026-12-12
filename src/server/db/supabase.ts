@@ -66,8 +66,29 @@ export function getSupabaseAnonClient(): SupabaseClient {
       auth: {
         autoRefreshToken: false,
         persistSession: false,
+        detectSessionInUrl: false,
       },
     });
   }
   return supabaseAnonClient;
+}
+
+/**
+ * P5.6A.1: Creates a fresh, isolated, stateless Supabase anonymous client for a single
+ * authentication operation (login, registration, or session refresh).
+ *
+ * Security & Concurrency Isolation:
+ * - Never reuses a shared mutable GoTrueClient instance across concurrent HTTP requests.
+ * - Uses SUPABASE_ANON_KEY exclusively (never SUPABASE_SERVICE_ROLE_KEY).
+ * - Disables session persistence, automatic token refresh, and URL session detection.
+ */
+export function createStatelessSupabaseAnonClient(): SupabaseClient {
+  assertHostedSupabaseClientAllowed();
+  return createClient(ENV.SUPABASE_URL, ENV.SUPABASE_ANON_KEY, {
+    auth: {
+      autoRefreshToken: false,
+      persistSession: false,
+      detectSessionInUrl: false,
+    },
+  });
 }

@@ -8,6 +8,7 @@ export * from './persistence/TabIdentity.js';
 export * from './persistence/DraftStorage.js';
 export * from './persistence/DraftManager.js';
 export * from './auth/CrossTabAuthSync.js';
+export * from './auth/RefreshLockCoordinator.js';
 export * from './auth/RouteRestoration.js';
 export * from './auth/AuthSessionManager.js';
 export * from './theme/ThemeContext.js';

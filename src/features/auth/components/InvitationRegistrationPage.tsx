@@ -39,14 +39,19 @@ export function InvitationRegistrationPage() {
     try {
       const response = await fetch('/api/auth/register', {
         method: 'POST',
+        credentials: 'include',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email, fullName, password, invitationToken: token }),
       });
       const data = await response.json();
       if (!response.ok) throw new Error(data.error || 'Invitation registration failed');
       toast.success('auth.invitation_accepted');
-      loginWithData(data.token, data.user);
-      navigate('/organizations', { replace: true });
+      if (data.token && data.user && !data.requiresEmailConfirmation) {
+        loginWithData(data.token, data.user);
+        navigate('/organizations', { replace: true });
+      } else {
+        navigate('/login', { replace: true });
+      }
     } catch (err: any) {
       const msg = err.message || 'Invitation registration failed';
       setError(msg);

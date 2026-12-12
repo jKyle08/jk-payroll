@@ -16,10 +16,14 @@ import {
   isSuperAdmin,
 } from './rbac.guard.js';
 import {
+  isOfflineUnitTestMode,
+  isValidPositiveAuthVersion,
   resolveOrganizationContext,
+  resolveActiveOrganizationAdminStatus,
   validateOrganizationEligibility,
   validateUserOrganizationMembership,
 } from '../../features/organizations/organization-context.service.js';
+import { authInvalidationOutboxService } from '../../features/organizations/auth-invalidation-outbox.service.js';
 
 export { isSuperAdmin } from './rbac.guard.js';
 export {
@@ -28,6 +32,65 @@ export {
   validateUserOrganizationMembership,
 } from '../../features/organizations/organization-context.service.js';
 
+export interface TokenAuthVersionExtraction {
+  status: 'valid' | 'missing' | 'invalid';
+  version?: number;
+}
+
+/**
+ * Extracts the immutable organization-scoped `auth_version` claim from a verified JWT payload.
+ * Never reads mutable `auth.users` metadata returned by `getUser()`.
+ * Fails closed on missing, null, string, fractional, negative, or non-finite values.
+ */
+export function extractOrganizationAuthVersionClaim(
+  verifiedPayload: jwt.JwtPayload | null | undefined,
+  organizationId: string
+): TokenAuthVersionExtraction {
+  if (!verifiedPayload || typeof verifiedPayload !== 'object') {
+    return { status: 'missing' };
+  }
+
+  const appMeta =
+    verifiedPayload.app_metadata && typeof verifiedPayload.app_metadata === 'object'
+      ? (verifiedPayload.app_metadata as Record<string, unknown>)
+      : undefined;
+
+  const hasTopOrgMap = Object.prototype.hasOwnProperty.call(verifiedPayload, 'org_auth_versions');
+  const hasAppOrgMap = appMeta ? Object.prototype.hasOwnProperty.call(appMeta, 'org_auth_versions') : false;
+
+  if (hasTopOrgMap || hasAppOrgMap) {
+    const rawMap = hasTopOrgMap ? verifiedPayload.org_auth_versions : appMeta?.org_auth_versions;
+    if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+      return { status: 'invalid' };
+    }
+    const mapRecord = rawMap as Record<string, unknown>;
+    if (!Object.prototype.hasOwnProperty.call(mapRecord, organizationId)) {
+      return { status: 'missing' };
+    }
+    const orgVer = mapRecord[organizationId];
+    if (!isValidPositiveAuthVersion(orgVer)) {
+      return { status: 'invalid' };
+    }
+    return { status: 'valid', version: orgVer };
+  }
+
+  const hasTopVer = Object.prototype.hasOwnProperty.call(verifiedPayload, 'auth_version');
+  const hasAppVer = appMeta ? Object.prototype.hasOwnProperty.call(appMeta, 'auth_version') : false;
+
+  if (!hasTopVer && !hasAppVer) {
+    return { status: 'missing' };
+  }
+
+  const rawVer = hasTopVer ? verifiedPayload.auth_version : appMeta?.auth_version;
+  if (rawVer === undefined) {
+    return { status: 'missing' };
+  }
+  if (!isValidPositiveAuthVersion(rawVer)) {
+    return { status: 'invalid' };
+  }
+  return { status: 'valid', version: rawVer };
+}
+
 export function generateTestToken(payload: {
   userId: string;
   email?: string;
@@ -35,22 +98,52 @@ export function generateTestToken(payload: {
   departmentId?: string | null;
   isTenantAdmin?: boolean;
   isSuperAdmin?: boolean;
+  authVersion?: number | null;
+  orgAuthVersions?: Record<string, number>;
+  omitAuthVersion?: boolean;
   appMetadata?: Record<string, any>;
 }): string {
+  // P3.2-A (P3.1-REV-01): Test-token generation is strictly prohibited in production.
+  if (process.env.NODE_ENV === 'production' || ENV.NODE_ENV === 'production' || !ENV.ALLOW_LOCAL_JWT) {
+    throw new Error('Security Violation: generateTestToken is prohibited in production or when ALLOW_LOCAL_JWT is disabled.');
+  }
+
   if (!ENV.JWT_SECRET) {
     throw new Error('JWT_SECRET must be configured for token generation.');
   }
 
+  const claims: Record<string, any> = {
+    sub: payload.userId,
+    email: payload.email || 'user@example.com',
+    tenant_id: payload.tenantId,
+    department_id: payload.departmentId,
+    isTenantAdmin: payload.isTenantAdmin,
+    isSuperAdmin: payload.isSuperAdmin,
+  };
+
+  const mergedAppMeta: Record<string, any> | undefined =
+    payload.appMetadata || payload.orgAuthVersions
+      ? {
+          ...(payload.appMetadata || {}),
+          ...(payload.orgAuthVersions ? { org_auth_versions: payload.orgAuthVersions } : {}),
+        }
+      : undefined;
+
+  if (mergedAppMeta) {
+    claims.app_metadata = mergedAppMeta;
+  }
+
+  if (!payload.omitAuthVersion) {
+    if (payload.authVersion !== undefined) {
+      claims.auth_version = payload.authVersion;
+    } else if (!payload.orgAuthVersions && !payload.isSuperAdmin) {
+      // Preserve compatibility for historical pre-P3 offline test fixtures that do not pass authVersion
+      claims.auth_version = 1;
+    }
+  }
+
   return jwt.sign(
-    {
-      sub: payload.userId,
-      email: payload.email || 'user@example.com',
-      tenant_id: payload.tenantId,
-      department_id: payload.departmentId,
-      isTenantAdmin: payload.isTenantAdmin,
-      isSuperAdmin: payload.isSuperAdmin,
-      app_metadata: payload.appMetadata,
-    },
+    claims,
     ENV.JWT_SECRET,
     {
       algorithm: 'HS256',
@@ -106,6 +199,7 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     let userId: string | null = null;
     let decodedEmail: string | undefined;
     let tokenTenantId: string | undefined;
+    let verifiedJwtPayload: jwt.JwtPayload | null = null;
 
     // Decode token header & payload to determine token family and inspect claims safely
     const unverified = jwt.decode(token, { complete: true }) as {
@@ -147,7 +241,14 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
 
         userId = decoded.sub;
         decodedEmail = decoded.email;
-        tokenTenantId = (decoded.tenant_id || decoded.organization_id || decoded.tenantId || decoded.organizationId) as string | undefined;
+        verifiedJwtPayload = decoded;
+        const rawOrg =
+          decoded.tenant_id ||
+          decoded.organization_id ||
+          decoded.tenantId ||
+          decoded.organizationId ||
+          decoded.app_metadata?.organization_id;
+        tokenTenantId = typeof rawOrg === 'string' && rawOrg.trim() ? rawOrg.trim() : undefined;
       } catch (jwtErr: any) {
         res.status(401).json({
           error: 'Unauthorized: Invalid or expired token',
@@ -172,7 +273,15 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
         }
         userId = authData.user.id;
         decodedEmail = authData.user.email;
-        tokenTenantId = (authData.user.user_metadata?.organization_id || authData.user.app_metadata?.organization_id) as string | undefined;
+        // P3-REV-01: Extract immutable claims strictly from the verified JWT payload (rawPayload),
+        // NEVER from mutable authData.user.app_metadata or client-writable user_metadata.
+        verifiedJwtPayload = rawPayload;
+        const jwtAppMeta =
+          rawPayload.app_metadata && typeof rawPayload.app_metadata === 'object'
+            ? (rawPayload.app_metadata as Record<string, unknown>)
+            : undefined;
+        const rawOrg = jwtAppMeta?.organization_id ?? rawPayload.organization_id;
+        tokenTenantId = typeof rawOrg === 'string' && rawOrg.trim() ? rawOrg.trim() : undefined;
       } catch (err: any) {
         res.status(401).json({ error: 'Unauthorized: Could not verify token', details: err.message });
         return;
@@ -184,10 +293,11 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       return;
     }
 
-    // 4. Resolve user profile (Check in-memory db first, fallback to Supabase PostgreSQL)
-    // In production, local repository entries are caches only and cannot establish
-    // active status or platform-admin authority.
-    let profile = ENV.NODE_ENV === 'production' ? undefined : db.getProfileById(userId);
+    // 4. Resolve user profile (Offline unit-test fixture ONLY; live runtimes always query PostgreSQL)
+    // P1-04 / P1-REV-02 / P1-REV-03 / WP2-REV-04: Never trust stale process-local profile cache in live runtimes.
+    const isOfflineTest = isOfflineUnitTestMode();
+
+    let profile = isOfflineTest ? db.getProfileById(userId) : undefined;
 
     if (!profile) {
       try {
@@ -199,39 +309,19 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
           .maybeSingle();
 
         if (remoteProfile) {
-          // Sync remote profile into db repository
-          profile = db.createProfile({
+          profile = {
             id: remoteProfile.id,
             tenantId: remoteProfile.organization_id,
-            departmentId: remoteProfile.department_id,
+            departmentId: null, // P1-05: profiles.department_id is never used for authorization
             fullName: remoteProfile.full_name,
-            isTenantAdmin: remoteProfile.is_organization_admin,
-            isSuperAdmin: remoteProfile.is_super_admin,
-            isActive: remoteProfile.is_active,
-            // Phase 1.1.1: profiles.organization_id must never manufacture membership.
-            // Membership is resolved from organization_members by validateUserOrganizationMembership().
-            syncMembership: false,
-          });
-
-          // Also ensure tenant exists locally
-          if (!db.getTenantById(remoteProfile.organization_id)) {
-            const { data: remoteTenant } = await supabase
-              .from('organizations')
-              .select('*')
-              .eq('id', remoteProfile.organization_id)
-              .maybeSingle();
-
-            if (remoteTenant) {
-              db.tenants.set(remoteTenant.id, {
-                id: remoteTenant.id,
-                name: remoteTenant.name,
-                code: remoteTenant.code,
-                isActive: remoteTenant.is_active,
-                createdAt: new Date(remoteTenant.created_at),
-                updatedAt: new Date(remoteTenant.updated_at),
-              });
-            }
-          }
+            email: remoteProfile.email,
+            isTenantAdmin: Boolean(remoteProfile.is_organization_admin),
+            isSuperAdmin: Boolean(remoteProfile.is_super_admin),
+            // P1-REV-02: Strict boolean check (null/undefined fails closed)
+            isActive: remoteProfile.is_active === true,
+            createdAt: new Date(remoteProfile.created_at),
+            updatedAt: new Date(remoteProfile.updated_at),
+          };
         }
       } catch (err) {
         console.error('Error fetching remote profile from Supabase:', err);
@@ -260,16 +350,49 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       userId: profile.id,
       organizationId: effectiveOrgId,
       tenantId: effectiveOrgId,
-      departmentId: profile.departmentId,
+      departmentId: null, // P1-05: Never seed authorization context from profiles.department_id
       fullName: profile.fullName,
-      isOrganizationAdmin: Boolean(profile.isTenantAdmin),
-      isTenantAdmin: Boolean(profile.isTenantAdmin),
+      isOrganizationAdmin: false,
+      isTenantAdmin: false,
       isSuperAdmin: Boolean(profile.isSuperAdmin),
       isActive: Boolean(profile.isActive),
     };
 
-    const orgResolution = await resolveOrganizationContext(req, initialUserContext);
-    if (!orgResolution.valid || !orgResolution.organization) {
+    const orgResolution = await resolveOrganizationContext(req, initialUserContext, {
+      hasExplicitTokenOrg: Boolean(tokenTenantId),
+      tokenOrganizationId: tokenTenantId,
+    });
+    if (!orgResolution.valid) {
+      res.status(orgResolution.statusCode || 403).json({
+        error: orgResolution.error || 'Forbidden: Organization access denied',
+        code: orgResolution.code,
+      });
+      return;
+    }
+
+    // P3-REV-04: Exempt auth routes (/api/auth/me, /api/auth/switch-organization, /api/auth/logout)
+    // when multi-org selection is pending: establish authenticated user identity with NO tenant data.
+    if (orgResolution.selectionPending) {
+      req.user = {
+        userId: profile.id,
+        organizationId: '',
+        tenantId: '',
+        departmentId: null,
+        fullName: profile.fullName,
+        isOrganizationOwner: false,
+        isOrganizationAdmin: false,
+        isTenantAdmin: false,
+        isSuperAdmin: Boolean(profile.isSuperAdmin),
+        isActive: profile.isActive === true,
+      };
+      req.organization = undefined;
+      req.tenant = undefined;
+      req.effectivePermissions = [];
+      next();
+      return;
+    }
+
+    if (!orgResolution.organization) {
       res.status(orgResolution.statusCode || 403).json({
         error: orgResolution.error || 'Forbidden: Organization access denied',
         code: orgResolution.code,
@@ -280,8 +403,55 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     const validatedTenant = orgResolution.organization;
     const membership = orgResolution.membership;
 
-    const isOrgAdmin = Boolean(
-      membership?.isOwner || (profile.tenantId === validatedTenant.id && profile.isTenantAdmin)
+    // OM-HIGH-05 / P3-REV-01 / P3-REV-06: Strict fail-closed organization-scoped auth_version enforcement
+    if (!profile.isSuperAdmin) {
+      if (!membership || !isValidPositiveAuthVersion(membership.authVersion)) {
+        res.status(401).json({
+          error: 'Unauthorized: Invalid organization membership authorization version',
+          code: 'AUTH_VERSION_INVALID',
+        });
+        return;
+      }
+
+      const extractedVersion = extractOrganizationAuthVersionClaim(verifiedJwtPayload, validatedTenant.id);
+      if (extractedVersion.status === 'missing') {
+        res.status(401).json({
+          error: 'Unauthorized: Token is missing required organization auth_version claim',
+          code: 'AUTH_VERSION_MISSING',
+        });
+        return;
+      }
+
+      if (extractedVersion.status === 'invalid' || extractedVersion.version === undefined) {
+        res.status(401).json({
+          error: 'Unauthorized: Token carries an invalid auth_version claim',
+          code: 'AUTH_VERSION_INVALID',
+        });
+        return;
+      }
+
+      if (
+        authInvalidationOutboxService.isVersionStale(
+          validatedTenant.id,
+          profile.id,
+          extractedVersion.version,
+          membership.authVersion
+        )
+      ) {
+        res.status(401).json({
+          error: 'Unauthorized: Session authorization version is stale',
+          code: 'AUTH_VERSION_STALE',
+        });
+        return;
+      }
+    }
+
+    // P1-03 / OM-HIGH-03: Derive Organization Admin strictly from authoritative active membership & role
+    // (owner or active ORG_ADMIN role in organization_members / user_roles), never stale profiles.isTenantAdmin.
+    const isOrgAdmin = await resolveActiveOrganizationAdminStatus(
+      validatedTenant.id,
+      profile.id,
+      membership
     );
 
     // 7. Establish unified, authoritative request context
@@ -289,13 +459,15 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
       userId: profile.id,
       organizationId: validatedTenant.id,
       tenantId: validatedTenant.id,
-      departmentId: membership?.departmentId || profile.departmentId,
+      // P1-05 / OM-HIGH-07: Sole authoritative department is organization_members.department_id (null = unassigned)
+      departmentId: membership?.departmentId ?? null,
       fullName: profile.fullName,
-      isOrganizationOwner: Boolean(membership?.isOwner),
+      isOrganizationOwner: Boolean(membership?.isActive === true && membership?.isOwner),
       isOrganizationAdmin: isOrgAdmin,
       isTenantAdmin: isOrgAdmin,
       isSuperAdmin: Boolean(profile.isSuperAdmin),
-      isActive: Boolean(profile.isActive),
+      isActive: profile.isActive === true,
+      authVersion: membership?.authVersion,
     };
 
     req.user = userContext;
@@ -303,7 +475,9 @@ export async function authMiddleware(req: Request, res: Response, next: NextFunc
     req.tenant = validatedTenant;
 
     // Preload effective permissions for fast evaluation against validated tenant
-    if (ENV.NODE_ENV === 'production') {
+    // P1-REV-03: All live runtimes (production, staging, live development) use PostgreSQL.
+    // In-memory permission resolution is strictly restricted to offline unit-test isolation.
+    if (!isOfflineUnitTestMode()) {
       try {
         const supabase = getSupabaseClient();
         const { data, error } = await supabase.rpc('get_user_effective_permissions', {

@@ -62,23 +62,64 @@ export async function authFetch(
 ): Promise<Response> {
   const headers = new Headers(init?.headers || {});
 
-  let token = typeof window !== 'undefined' ? localStorage.getItem('token') : null;
+  let token = authSessionManager.getAccessToken();
+
+  // If initial session bootstrap is in progress, wait for it so reload requests get the recovered token
+  if (!token && authSessionManager.isBootstrapping()) {
+    const bootstrapOutcome = await authSessionManager.bootstrapSession();
+    if (bootstrapOutcome.status === 'refreshed') {
+      token = bootstrapOutcome.token;
+    } else if (bootstrapOutcome.status === 'temporarily_unavailable') {
+      throw Object.assign(new Error(bootstrapOutcome.message), {
+        code: bootstrapOutcome.code || 'AUTH_SERVICE_UNAVAILABLE',
+        status: bootstrapOutcome.httpStatus ?? 503,
+        recoverable: true,
+      });
+    }
+  }
 
   if (token) {
-    // If token is about to expire, attempt single-flight proactive refresh
+    // If token is expired, attempt coordinated single-flight refresh before sending request
     if (isTokenExpired(token)) {
-      const refreshed = await authSessionManager.refreshToken();
-      if (refreshed?.token) {
-        token = refreshed.token;
-      } else {
-        handleSessionTimeout('Your session has timed out. Please sign in again to continue.');
+      const refreshOutcome = await authSessionManager.refreshSessionDetailed({
+        reason: 'expired_before_request',
+      });
+      if (refreshOutcome.status === 'refreshed') {
+        token = refreshOutcome.token;
+      } else if (refreshOutcome.status === 'invalid_session') {
+        handleSessionTimeout(refreshOutcome.message || 'Your session has timed out. Please sign in again to continue.');
         throw new Error('Unauthorized: Session has expired');
+      } else {
+        // R2-04: Recoverable upstream/network failure — fail request safely without forcing logout
+        throw Object.assign(new Error(refreshOutcome.message), {
+          code: refreshOutcome.code || 'AUTH_SERVICE_UNAVAILABLE',
+          status: refreshOutcome.httpStatus ?? 503,
+          recoverable: true,
+        });
       }
     }
 
     if (!headers.has('Authorization')) {
       headers.set('Authorization', `Bearer ${token}`);
     }
+  }
+
+  // P5.6A.4: Transmit server-validated active organization context on non-auth API requests
+  // so multi-organization users (whose JWT omits singular organization_id and carries org_auth_versions)
+  // are scoped consistently by authMiddleware. Server strictly validates membership & auth_version.
+  const requestUrlStr =
+    typeof input === 'string'
+      ? input
+      : input instanceof URL
+        ? input.pathname
+        : typeof Request !== 'undefined' && input instanceof Request
+          ? input.url
+          : '';
+  const isAuthEndpoint = requestUrlStr.includes('/api/auth/');
+  const callerProvidedOrgHeader = headers.has('x-organization-id') || headers.has('x-tenant-id');
+  const activeOrgId = authSessionManager.getActiveOrganizationId();
+  if (!isAuthEndpoint && activeOrgId && !callerProvidedOrgHeader) {
+    headers.set('x-organization-id', activeOrgId);
   }
 
   if (!headers.has('Content-Type') && init?.body && typeof init.body === 'string') {
@@ -90,12 +131,27 @@ export async function authFetch(
     headers,
   });
 
-  // Handle 401 Unauthorized: Attempt token refresh once before expiring
+  // Handle 401 Unauthorized: Attempt coordinated token refresh once before expiring
   if (response.status === 401 && token) {
-    const refreshed = await authSessionManager.refreshToken();
-    if (refreshed?.token) {
-      // Retry original request once with fresh token
-      headers.set('Authorization', `Bearer ${refreshed.token}`);
+    const refreshOutcome = await authSessionManager.refreshSessionDetailed({
+      reason: 'api_401',
+      forceRefresh: true,
+    });
+    if (refreshOutcome.status === 'refreshed') {
+      // A4-REV-01: Never retry if logout invalidated auth state concurrently
+      if (authSessionManager.getAuthState() === 'unauthenticated' || !authSessionManager.getAccessToken()) {
+        throw new Error('Unauthorized: Session was logged out during refresh');
+      }
+      // Retry original request once with fresh token AND recomputed current organization header
+      headers.set('Authorization', `Bearer ${refreshOutcome.token}`);
+      if (!isAuthEndpoint && !callerProvidedOrgHeader) {
+        const refreshedOrgId = authSessionManager.getActiveOrganizationId();
+        if (refreshedOrgId) {
+          headers.set('x-organization-id', refreshedOrgId);
+        } else {
+          headers.delete('x-organization-id');
+        }
+      }
       response = await fetch(input, {
         ...init,
         headers,
@@ -103,10 +159,18 @@ export async function authFetch(
       if (response.ok) {
         return response;
       }
+    } else if (refreshOutcome.status === 'temporarily_unavailable') {
+      // R2-04: Do NOT clear local session or redirect on transient refresh failure
+      throw Object.assign(new Error(refreshOutcome.message), {
+        code: refreshOutcome.code || 'AUTH_SERVICE_UNAVAILABLE',
+        status: refreshOutcome.httpStatus ?? 503,
+        recoverable: true,
+      });
     }
 
-    // Refresh failed or second attempt still unauthorized
-    let errorMessage = DEFAULT_TIMEOUT_MESSAGE;
+    // Confirmed invalid session or second attempt still unauthorized
+    let errorMessage =
+      refreshOutcome.status === 'invalid_session' ? refreshOutcome.message : DEFAULT_TIMEOUT_MESSAGE;
     try {
       const cloned = response.clone();
       const body = await cloned.json();

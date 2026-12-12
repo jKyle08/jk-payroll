@@ -1,167 +1,221 @@
 // ==============================================================================
-// JK-PAYROLL: CLIENT USE-AUTH HOOK
-// Proactive token expiration checking, idle timeout detection, and session management
+// JK-PAYROLL: CLIENT USE-AUTH HOOK (MEMORY-ONLY)
+// Single authoritative consumer of AuthSessionManager in-memory session state.
+// Zero localStorage/sessionStorage access-token persistence.
+// Proactive refresh & expiration timers are owned exclusively by AuthSessionManager.
 // File: src/features/auth/hooks/use-auth.ts
 // ==============================================================================
 
-import { useState, useCallback, useEffect } from 'react';
+import { useState, useCallback, useEffect, useRef } from 'react';
 import { AuthUser } from '../types.js';
 import {
   AUTH_CHANGE_EVENT,
   isTokenExpired,
-  getTokenRemainingTime,
-  handleSessionTimeout,
 } from '../../../client/lib/auth-session.js';
-import { authSessionManager } from '../../../client/core/auth/AuthSessionManager.js';
+import {
+  authSessionManager,
+  AuthAvailabilityState,
+  SwitchOrganizationSuccessResult,
+} from '../../../client/core/auth/AuthSessionManager.js';
 
-function readStoredToken(): string | null {
-  if (typeof window === 'undefined') return null;
-  const token = localStorage.getItem('token');
-  if (!token) return null;
-  if (isTokenExpired(token)) {
-    try {
-      localStorage.removeItem('token');
-      localStorage.removeItem('currentUser');
-    } catch {
-      // Ignore
-    }
-    return null;
-  }
-  return token;
+export type SwitchOrganizationResult = SwitchOrganizationSuccessResult<AuthUser>;
+
+function readInMemoryToken(): string | null {
+  return authSessionManager.getAccessToken();
 }
 
-function readStoredUser(): AuthUser | null {
-  if (typeof window === 'undefined') return null;
-  const token = localStorage.getItem('token');
-  if (!token || isTokenExpired(token)) {
-    return null;
-  }
-  const saved = localStorage.getItem('currentUser');
-  if (!saved) return null;
-  try {
-    return JSON.parse(saved);
-  } catch {
-    return null;
-  }
+function readInMemoryUser(): AuthUser | null {
+  return authSessionManager.getCurrentUser<AuthUser>();
 }
 
 export function useAuth() {
-  const [token, setToken] = useState<string | null>(readStoredToken);
-  const [user, setUser] = useState<AuthUser | null>(readStoredUser);
+  const [token, setTokenState] = useState<string | null>(readInMemoryToken);
+  const [user, setUserState] = useState<AuthUser | null>(readInMemoryUser);
+  const [authState, setAuthState] = useState<AuthAvailabilityState>(() => {
+    if (authSessionManager.getAccessToken()) {
+      return authSessionManager.getAuthState();
+    }
+    return authSessionManager.hasBootstrapped()
+      ? authSessionManager.getAuthState()
+      : 'initializing';
+  });
+  const [isLoading, setIsLoading] = useState<boolean>(() => {
+    if (authSessionManager.getAccessToken()) return false;
+    return !authSessionManager.hasBootstrapped() || authSessionManager.isBootstrapping();
+  });
 
-  // Initialize session manager once
+  // Initialize session manager and trigger single-flight session bootstrap on first load
   useEffect(() => {
     authSessionManager.init();
+    if (!authSessionManager.hasBootstrapped() && !authSessionManager.getAccessToken()) {
+      setIsLoading(true);
+      setAuthState('initializing');
+      void authSessionManager.bootstrapSession().finally(() => {
+        setTokenState(readInMemoryToken());
+        setUserState(readInMemoryUser());
+        setAuthState(authSessionManager.getAuthState());
+        setIsLoading(authSessionManager.isBootstrapping());
+      });
+    }
   }, []);
 
-  // Sync state with storage and auth-change events
+  // Sync React state with AuthSessionManager's in-memory state via AUTH_CHANGE_EVENT
   useEffect(() => {
+    if (typeof window === 'undefined') return;
     const syncAuth = () => {
-      setToken(readStoredToken());
-      setUser(readStoredUser());
+      setTokenState(readInMemoryToken());
+      setUserState(readInMemoryUser());
+      setAuthState(authSessionManager.getAuthState());
+      setIsSwitchingOrganization(authSessionManager.isSwitchingOrganization());
+      setIsLoading(
+        !authSessionManager.hasBootstrapped() && !authSessionManager.getAccessToken()
+          ? true
+          : authSessionManager.isBootstrapping()
+      );
     };
     window.addEventListener(AUTH_CHANGE_EVENT, syncAuth);
-    window.addEventListener('storage', syncAuth);
     return () => {
       window.removeEventListener(AUTH_CHANGE_EVENT, syncAuth);
-      window.removeEventListener('storage', syncAuth);
     };
   }, []);
 
-  // Periodic expiration & timer check: auto-timeout when token reaches expiry
-  useEffect(() => {
-    if (!token) return;
+  const effectiveToken = token ?? readInMemoryToken();
+  const effectiveUser = user ?? readInMemoryUser();
+  const hasValidToken = Boolean(effectiveToken && effectiveUser && !isTokenExpired(effectiveToken));
+  // Preserve authenticated shell during recoverable upstream outage if in-memory session exists
+  const isAuthenticated =
+    hasValidToken ||
+    Boolean(authState === 'temporarily_unavailable' && effectiveToken && effectiveUser);
 
-    if (isTokenExpired(token)) {
-      handleSessionTimeout('Your session has timed out. Please sign in again to continue.');
+  const setToken = useCallback((nextToken: string | null) => {
+    if (!nextToken) {
+      authSessionManager.clearSession();
+      setTokenState(null);
+      setUserState(null);
       return;
     }
+    const existingUser = authSessionManager.getCurrentUser<AuthUser>();
+    authSessionManager.setSession(nextToken, existingUser, { broadcast: false });
+    setTokenState(nextToken);
+  }, []);
 
-    const remainingMs = getTokenRemainingTime(token);
-    // If we have a known expiration time, schedule auto-timeout
-    let timer: any;
-    if (remainingMs !== null && remainingMs > 0) {
-      timer = setTimeout(() => {
-        handleSessionTimeout('Your session has timed out. Please sign in again to continue.');
-      }, remainingMs);
+  const setUser = useCallback((nextUser: AuthUser | null) => {
+    const existingToken = authSessionManager.getAccessToken();
+    if (existingToken && nextUser) {
+      authSessionManager.setSession(existingToken, nextUser, { broadcast: false });
     }
+    setUserState(nextUser);
+  }, []);
 
-    // Secondary interval check every 30 seconds (or when tab regains focus)
-    const interval = setInterval(() => {
-      if (isTokenExpired(token)) {
-        handleSessionTimeout('Your session has timed out. Please sign in again to continue.');
+  const loginWithData = useCallback(
+    (
+      newToken: string,
+      newUser: AuthUser,
+      eventType: 'LOGIN_SUCCESS' | 'SESSION_CHANGED' = 'LOGIN_SUCCESS'
+    ) => {
+      authSessionManager.setSession(newToken, newUser, {
+        broadcast: true,
+        eventType,
+      });
+      setTokenState(newToken);
+      setUserState(newUser);
+      setAuthState('authenticated');
+      setIsLoading(false);
+    },
+    []
+  );
+
+  const login = useCallback(
+    async (email: string, password: string) => {
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ email, password }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.error || data.message || 'Invalid email or password');
       }
-    }, 30000);
+      loginWithData(data.token, data.user, 'LOGIN_SUCCESS');
+      return data;
+    },
+    [loginWithData]
+  );
 
-    const handleVisibilityOrFocus = () => {
-      if (document.visibilityState === 'visible' && isTokenExpired(token)) {
-        handleSessionTimeout('Your session has timed out. Please sign in again to continue.');
-      }
-    };
-    window.addEventListener('visibilitychange', handleVisibilityOrFocus);
-    window.addEventListener('focus', handleVisibilityOrFocus);
+  const logout = useCallback(async (reason?: string, intentional: boolean = true) => {
+    const result = await authSessionManager.logout({ intentional, reason });
+    setTokenState(null);
+    setUserState(null);
+    setAuthState('unauthenticated');
+    setIsLoading(false);
+    return result;
+  }, []);
 
+  const retrySessionRecovery = useCallback(async () => {
+    setIsLoading(true);
+    try {
+      return await authSessionManager.refreshSessionDetailed({
+        reason: 'manual_retry',
+        forceRefresh: true,
+      });
+    } finally {
+      setTokenState(readInMemoryToken());
+      setUserState(readInMemoryUser());
+      setAuthState(authSessionManager.getAuthState());
+      setIsLoading(false);
+    }
+  }, []);
+
+  const [isSwitchingOrganization, setIsSwitchingOrganization] = useState<boolean>(() =>
+    authSessionManager.isSwitchingOrganization()
+  );
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
     return () => {
-      if (timer) clearTimeout(timer);
-      clearInterval(interval);
-      window.removeEventListener('visibilitychange', handleVisibilityOrFocus);
-      window.removeEventListener('focus', handleVisibilityOrFocus);
+      mountedRef.current = false;
     };
-  }, [token]);
-
-  const effectiveToken = token ?? readStoredToken();
-  const effectiveUser = user ?? readStoredUser();
-  const isAuthenticated = Boolean(effectiveToken && effectiveUser && !isTokenExpired(effectiveToken));
-
-  const loginWithData = useCallback((newToken: string, newUser: AuthUser) => {
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('token', newToken);
-      localStorage.setItem('currentUser', JSON.stringify(newUser));
-      authSessionManager.notifyLoginSuccess(newUser.userId, newUser.tenantId);
-      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
-    }
-    setToken(newToken);
-    setUser(newUser);
   }, []);
 
-  const login = useCallback(async (email: string, password: string) => {
-    const res = await fetch('/api/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ email, password }),
-    });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.error || data.message || 'Invalid email or password');
-    }
-    loginWithData(data.token, data.user);
-    return data;
-  }, [loginWithData]);
-
-  const logout = useCallback((reason?: string, intentional: boolean = true) => {
-    if (typeof window !== 'undefined') {
-      localStorage.removeItem('token');
-      localStorage.removeItem('currentUser');
-      if (reason) {
-        handleSessionTimeout(reason);
-        return;
+  const switchOrganization = useCallback(
+    async (targetOrgId: string): Promise<SwitchOrganizationResult> => {
+      if (mountedRef.current) {
+        setIsSwitchingOrganization(true);
       }
-      authSessionManager.notifyLogout(intentional);
-      window.dispatchEvent(new Event(AUTH_CHANGE_EVENT));
-    }
-    setToken(null);
-    setUser(null);
-  }, []);
+      try {
+        const result = await authSessionManager.switchOrganization<AuthUser>(targetOrgId);
+        if (mountedRef.current) {
+          setTokenState(result.token);
+          setUserState(result.user);
+          setAuthState('authenticated');
+          setIsLoading(false);
+        }
+        return result;
+      } finally {
+        if (mountedRef.current) {
+          setIsSwitchingOrganization(authSessionManager.isSwitchingOrganization());
+        }
+      }
+    },
+    []
+  );
 
   return {
     user: effectiveUser,
     token: effectiveToken,
     isAuthenticated,
+    isLoading,
+    authState,
+    isSwitchingOrganization,
     setUser,
     setToken,
     login,
     loginWithData,
+    switchOrganization,
     logout,
+    retrySessionRecovery,
   };
 }
 

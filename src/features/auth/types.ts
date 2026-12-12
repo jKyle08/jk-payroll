@@ -27,8 +27,17 @@ export interface UserSessionData {
   departmentId: string | null;
   departmentName: string;
   isOrganizationOwner?: boolean;
+  isOrganizationAdmin?: boolean;
   isTenantAdmin: boolean;
   isSuperAdmin: boolean;
+  requiresOrganizationSelection?: boolean;
+  organizations?: Array<{
+    id: string;
+    name: string;
+    code: string;
+    isOwner: boolean;
+    departmentId: string | null;
+  }>;
   token: string;
   effectivePermissions: string[];
 }
