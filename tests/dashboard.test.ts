@@ -156,7 +156,20 @@ describe('PayPulse — Super Admin & Admin Dashboards', () => {
     });
     ownerAToken = generateTestToken({ userId: ownerA.id, tenantId: orgA.id, isTenantAdmin: true });
 
-    // Org A Non-owner Admin (no explicit AuditLogs.View)
+    // Org A Non-owner Admin (active ORG_ADMIN role per P1-03/OM-HIGH-03, no explicit AuditLogs.View)
+    const orgAdminRoleAId = 'role-dash-org-admin-a';
+    db.roles.set(orgAdminRoleAId, {
+      id: orgAdminRoleAId,
+      tenantId: orgA.id,
+      code: 'ORG_ADMIN',
+      name: 'Organization Administrator',
+      roleType: 'CUSTOM',
+      isDefault: false,
+      isMutable: true,
+      isActive: true,
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString(),
+    });
     nonOwnerAdminA = db.createProfile({
       id: 'usr-dash-admin-a',
       tenantId: orgA.id,
@@ -170,10 +183,12 @@ describe('PayPulse — Super Admin & Admin Dashboards', () => {
     db.createOrganizationMember({
       organizationId: orgA.id,
       userId: nonOwnerAdminA.id,
+      roleId: orgAdminRoleAId,
       departmentId: deptA2.id,
       isOwner: false,
       isActive: true,
     });
+    db.assignUserPermissions(orgA.id, nonOwnerAdminA.id, [ACT_ADMIN_DASHBOARD_VIEW]);
     nonOwnerAdminAToken = generateTestToken({
       userId: nonOwnerAdminA.id,
       tenantId: orgA.id,

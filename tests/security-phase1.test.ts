@@ -443,44 +443,98 @@ describe('Phase 1 — Critical Security Fixes Regression Suite', () => {
   // ============================================================================
   describe('SEC-03: Fix Permission RPC and Fail-Closed Behavior', () => {
     it('calls get_user_effective_permissions RPC with p_organization_id and p_user_id named parameters', async () => {
-      const rpcSpy = vi.fn().mockResolvedValue({
-        data: ['TypeOfLeave.View', 'RequestForLeave.View'],
-        error: null,
-      });
+      const prevNodeEnv = process.env.NODE_ENV;
+      const prevVitest = process.env.VITEST;
+      const prevWorker = process.env.VITEST_WORKER_ID;
+      process.env.NODE_ENV = 'development';
+      delete process.env.VITEST;
+      delete process.env.VITEST_WORKER_ID;
 
-      const mockSupabase = {
-        from: vi.fn().mockReturnValue({
-          select: vi.fn().mockReturnValue({
-            eq: vi.fn().mockReturnValue({
-              single: vi.fn().mockResolvedValue({
-                data: {
-                  id: 'remote-user-123',
-                  full_name: 'Remote User',
-                  email: 'remote@example.com',
+      try {
+        const rpcSpy = vi.fn().mockResolvedValue({
+          data: ['TypeOfLeave.View', 'RequestForLeave.View'],
+          error: null,
+        });
+
+        const makeQuery = (result: any) => {
+          const q: any = {
+            select: vi.fn().mockReturnThis(),
+            eq: vi.fn().mockReturnThis(),
+            in: vi.fn().mockReturnThis(),
+            order: vi.fn().mockReturnThis(),
+            single: vi.fn().mockResolvedValue({ data: result, error: null }),
+            maybeSingle: vi.fn().mockResolvedValue({ data: result, error: null }),
+            then: (resolve: any) => Promise.resolve({ data: Array.isArray(result) ? result : result ? [result] : [], error: null }).then(resolve),
+          };
+          return q;
+        };
+
+        const mockSupabase = {
+          from: vi.fn((table: string) => {
+            if (table === 'profiles') {
+              return makeQuery({
+                id: 'remote-user-123',
+                full_name: 'Remote User',
+                email: 'remote@example.com',
+                organization_id: tenantA.id,
+                department_id: deptA.id,
+                is_active: true,
+                is_organization_admin: false,
+                is_super_admin: false,
+              });
+            }
+            if (table === 'organization_members') {
+              return makeQuery([
+                {
+                  id: 'mem-remote-1',
                   organization_id: tenantA.id,
+                  user_id: 'remote-user-123',
+                  role_id: null,
                   department_id: deptA.id,
+                  is_owner: false,
                   is_active: true,
-                  is_organization_admin: false,
-                  is_super_admin: false,
+                  auth_version: 1,
                 },
-              }),
-            }),
+              ]);
+            }
+            if (table === 'organizations') {
+              return makeQuery({
+                id: tenantA.id,
+                code: tenantA.code,
+                name: tenantA.name,
+                status: 'Active',
+                is_active: true,
+              });
+            }
+            if (table === 'departments') {
+              return makeQuery({
+                id: deptA.id,
+                organization_id: tenantA.id,
+                code: deptA.code,
+                name: deptA.name,
+                is_active: true,
+              });
+            }
+            return makeQuery([]);
           }),
-        }),
-        rpc: rpcSpy,
-      };
+          rpc: rpcSpy,
+        };
 
-      vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue(mockSupabase as any);
+        vi.spyOn(supabaseModule, 'getSupabaseClient').mockReturnValue(mockSupabase as any);
 
-      const session = await authService.resolveUserSession('remote-user-123');
+        const session = await authService.resolveUserSession('remote-user-123');
 
-      expect(rpcSpy).toHaveBeenCalledWith('get_user_effective_permissions', {
-        p_organization_id: tenantA.id,
-        p_user_id: 'remote-user-123',
-      });
-      expect(session.effectivePermissions).toEqual(['TypeOfLeave.View', 'RequestForLeave.View']);
-
-      vi.restoreAllMocks();
+        expect(rpcSpy).toHaveBeenCalledWith('get_user_effective_permissions', {
+          p_organization_id: tenantA.id,
+          p_user_id: 'remote-user-123',
+        });
+        expect(session.effectivePermissions).toEqual(['TypeOfLeave.View', 'RequestForLeave.View']);
+      } finally {
+        process.env.NODE_ENV = prevNodeEnv;
+        if (prevVitest !== undefined) process.env.VITEST = prevVitest;
+        if (prevWorker !== undefined) process.env.VITEST_WORKER_ID = prevWorker;
+        vi.restoreAllMocks();
+      }
     });
 
     it('fails closed when RPC fails and never grants RequestForLeave.Approval.Create or default fallback', async () => {

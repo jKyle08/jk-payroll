@@ -1,6 +1,18 @@
 import { configDefaults, defineConfig } from 'vitest/config';
 
 export default defineConfig({
+  plugins: [
+    {
+      name: 'strip-mjs-shebang',
+      enforce: 'pre',
+      transform(code, id) {
+        if (id.endsWith('.mjs') && code.startsWith('#!')) {
+          return code.replace(/^#![^\r\n]*\r?\n/, '\n');
+        }
+        return null;
+      },
+    },
+  ],
   test: {
     // Explicitly exclude hosted Supabase integration suites from default `npm test`.
     // Local embedded PostgreSQL (PGlite) integration suites remain included.
