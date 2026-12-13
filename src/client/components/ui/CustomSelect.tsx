@@ -22,6 +22,8 @@ export interface CustomSelectProps {
   onChange: (value: string) => void;
   options: SelectOption[];
   label?: string;
+  /** Accessible label for the select trigger when no visible label is rendered */
+  ariaLabel?: string;
   placeholder?: string;
   disabled?: boolean;
   error?: string;
@@ -39,6 +41,7 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
   onChange,
   options,
   label,
+  ariaLabel,
   placeholder = 'Select an option...',
   disabled = false,
   error,
@@ -172,9 +175,11 @@ export const CustomSelect: React.FC<CustomSelectProps> = ({
         {/* Trigger Button */}
         <button
           ref={triggerRef}
+          id={id ? `${id}-trigger` : undefined}
           type="button"
           disabled={disabled}
           onClick={() => !disabled && setIsOpen(!isOpen)}
+          aria-label={ariaLabel || label}
           aria-haspopup="listbox"
           aria-expanded={isOpen}
           className={`${

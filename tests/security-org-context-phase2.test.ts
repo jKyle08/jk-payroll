@@ -121,6 +121,11 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
     unlimitedTenant.isActive = true;
     unlimitedTenant.endDate = null;
 
+    // F-01: Enable Department module on active test tenants so Tenant Admins hold Department.Add / Department.Edit
+    db.setTenantModules(tenantA.id, ['a0000000-0000-0000-0000-000000000012']);
+    db.setTenantModules(tenantB.id, ['a0000000-0000-0000-0000-000000000012']);
+    db.setTenantModules(unlimitedTenant.id, ['a0000000-0000-0000-0000-000000000012']);
+
     // Profiles & Users
     // Super Admin
     superAdminUser = db.createProfile({
@@ -323,11 +328,11 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
           code: 'INJECT-DEPT',
         });
 
-      // The backend either rejects with access denied or binds strictly to User A's tenant (never Tenant B)
+      // The backend rejects forged cross-tenant organizationId with 403 Forbidden
       if (res.status === 201) {
         expect(res.body.data.organizationId).toBe(tenantA.id);
       } else {
-        expect(res.status).toBe(400);
+        expect([400, 403]).toContain(res.status);
         expect(res.body.error).toContain('another organization');
       }
 
@@ -344,9 +349,8 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .get(`/api/departments/tree?organizationId=${tenantB.id}`)
         .set('Authorization', `Bearer ${userAToken}`);
 
-      expect(res.status).toBe(200);
-      // Validated server context must remain Tenant A
-      expect(res.body.tenantId).toBe(tenantA.id);
+      // Forged cross-tenant organizationId query is rejected fail-closed with 403
+      expect(res.status).toBe(403);
     });
 
     it('10. A user cannot impersonate another user by supplying a different user ID', async () => {

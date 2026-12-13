@@ -73,7 +73,8 @@ export function requirePermission(requiredKey: string) {
         permissionSet.has(`${modulePrefix}.Add`) ||
         permissionSet.has(`${modulePrefix}.Edit`) ||
         permissionSet.has(`${modulePrefix}.Delete`) ||
-        permissionSet.has(`${modulePrefix}.Approval.Create`);
+        permissionSet.has(`${modulePrefix}.Approval.Create`) ||
+        permissionSet.has(`${modulePrefix}.Approve`);
 
       if (!isPermitted) {
         if (modulePrefix === 'Organization') {
@@ -114,6 +115,53 @@ export function requireTenantAdmin() {
 
     if (!req.user.isTenantAdmin && !isSuperAdmin(req.user)) {
       res.status(403).json({ error: 'Forbidden: Tenant Admin privilege required' });
+      return;
+    }
+
+    next();
+  };
+}
+
+/**
+ * Restricts access strictly to verified active Organization Owners (PO-DEC-05 / PO-DEC-05b).
+ * Rejects non-owners, non-owner ORG_ADMINs, regular members, inactive accounts,
+ * and Platform SuperAdmins acting through organization workflows.
+ */
+export function requireOrganizationOwner() {
+  return (req: Request, res: Response, next: NextFunction): void => {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        error: 'Unauthorized: User context missing',
+        code: 'UNAUTHORIZED',
+      });
+      return;
+    }
+
+    if (req.user.isActive === false) {
+      res.status(403).json({
+        success: false,
+        error: 'Forbidden: User account is inactive',
+        code: 'ACCOUNT_INACTIVE',
+      });
+      return;
+    }
+
+    if (isSuperAdmin(req.user)) {
+      res.status(403).json({
+        success: false,
+        error: 'Forbidden: Organization owner membership is required for this workflow',
+        code: 'ORGANIZATION_OWNER_REQUIRED',
+      });
+      return;
+    }
+
+    if (req.user.isOrganizationOwner !== true) {
+      res.status(403).json({
+        success: false,
+        error: 'Forbidden: Only the verified organization owner may perform this action',
+        code: 'ORGANIZATION_OWNER_REQUIRED',
+      });
       return;
     }
 

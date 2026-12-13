@@ -3,6 +3,11 @@
 // File: scripts/seed-live-supabase.ts
 // ==============================================================================
 
+import { ENV } from '../src/server/config/env.js';
+import {
+  assertSafeSeedTarget,
+  resolveSeedCredentials,
+} from '../src/server/config/seed-guard.js';
 import { getSupabaseClient, getSupabaseAnonClient } from '../src/server/db/supabase.js';
 
 interface UserToSeed {
@@ -24,7 +29,11 @@ const APEX_DEPT_ID = 'd0000000-0000-0000-0000-000000000001';
 const APEX_ORG_ADMIN_ROLE_ID = 'f0000000-0000-0000-0000-000000000004';
 
 async function seed() {
-  console.log('🚀 Connecting to Supabase live instance...');
+  const verifiedTarget = assertSafeSeedTarget(ENV);
+  const seedCredentials = resolveSeedCredentials(process.env);
+  console.log(
+    `🚀 Verified safe seed target: PAYPULSE_ENV=${verifiedTarget.paypulseEnv} | SUPABASE_REF=${verifiedTarget.projectRef}`
+  );
   const client = getSupabaseClient();
   const anonClient = getSupabaseAnonClient();
 
@@ -170,7 +179,7 @@ async function seed() {
   const usersToSeed: UserToSeed[] = [
     {
       email: 'superadmin@paypulse.internal',
-      password: 'SuperAdmin2026!',
+      password: seedCredentials.superAdminPassword,
       fullName: 'Super Administrator',
       username: 'superadmin',
       title: 'Chief Systems Architect',
@@ -182,7 +191,7 @@ async function seed() {
     },
     {
       email: 'superadmin@jkpayroll.com',
-      password: 'SuperAdmin2026!',
+      password: seedCredentials.superAdminPassword,
       fullName: 'Super Administrator (JK)',
       username: 'superadmin_jk',
       title: 'Chief Systems Architect',
@@ -194,7 +203,7 @@ async function seed() {
     },
     {
       email: 'admin@apexcorp.com',
-      password: 'ApexAdmin2026!',
+      password: seedCredentials.orgAdminPassword,
       fullName: 'Alexander Wright',
       username: 'awright',
       title: 'Administrator',
@@ -206,7 +215,7 @@ async function seed() {
     },
     {
       email: 'admin@apexhealth.com',
-      password: 'ApexAdmin2026!',
+      password: seedCredentials.orgAdminPassword,
       fullName: 'Dr. Aris Thorne',
       username: 'athorne',
       title: 'Chief Operating Officer',

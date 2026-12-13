@@ -15,8 +15,10 @@ import {
 import { useSidebar } from './SidebarContext.js';
 import { UserProfileData } from './user-profile-popover.js';
 import { usePermission } from '../../../features/access-control/hooks/use-permission.js';
+import type { ModuleAvailabilityEntry } from '../../../features/system-state/types.js';
 import {
   FLATTENED_NAV_SECTIONS,
+  filterNavSections,
   OrganizationContext,
   OperationalScope,
 } from './sidebar.js';
@@ -39,6 +41,12 @@ export interface AppSidebarProps {
   onModuleSearch?: (query: string) => void;
   roleName?: string;
   isSuperAdmin?: boolean;
+  isTenantAdmin?: boolean;
+  canSwitchOrganization?: boolean;
+  hasOrganizationContext?: boolean;
+  isAuthLoading?: boolean;
+  hasAllocatedModules?: boolean;
+  moduleStatuses?: Record<string, ModuleAvailabilityEntry>;
 }
 
 const DEFAULT_ORGANIZATION: OrganizationContext = {
@@ -65,6 +73,12 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
   onModuleSearch,
   roleName,
   isSuperAdmin = false,
+  isTenantAdmin,
+  canSwitchOrganization,
+  hasOrganizationContext,
+  isAuthLoading = false,
+  hasAllocatedModules,
+  moduleStatuses,
 }) => {
   const sidebarContext = useSidebar();
 
@@ -101,34 +115,40 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
     userPermissions?.includes('SUPER_ADMIN')
   );
 
+  const resolvedIsTenantAdmin = Boolean(
+    isTenantAdmin !== undefined ? isTenantAdmin : !isSuper && roleName === 'Tenant Admin'
+  );
+  const resolvedHasOrgContext =
+    hasOrganizationContext !== undefined
+      ? hasOrganizationContext
+      : Boolean(user?.tenantId && user.tenantId.trim());
+
   // Filter flattened sections by user permissions, organization allocated modules, and module search query
-  const visibleSections = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-    return FLATTENED_NAV_SECTIONS.map((section) => {
-      const filteredItems = section.items.filter((item) => {
-        // Module Allocation Check: If activeOrg has an allocated module list, respect tenant's active modules
-        if (item.moduleCode && activeOrg.modules && activeOrg.modules.length > 0) {
-          const hasModule =
-            activeOrg.modules.includes(item.moduleCode) ||
-            ((item.moduleCode === 'Role' || item.moduleCode === 'UserRole') &&
-              activeOrg.modules.includes('RolePermission'));
-          if (!hasModule) return false;
-        }
-
-        // Permission Check: Super Admins bypass individual permission gates, regular users require explicit permissions
-        const hasPerm = isSuper || !item.requiredPermission || hasPermission(item.requiredPermission);
-        if (!hasPerm) return false;
-
-        // Search Query Filter
-        if (!q) return true;
-        return item.label.toLowerCase().includes(q);
-      });
-      return {
-        ...section,
-        items: filteredItems,
-      };
-    }).filter((section) => section.items.length > 0);
-  }, [userPermissions, hasPermission, searchQuery, isSuper, activeOrg.modules]);
+  const visibleSections = useMemo(
+    () =>
+      filterNavSections(FLATTENED_NAV_SECTIONS, {
+        isSuper,
+        isTenantAdmin: resolvedIsTenantAdmin,
+        hasOrganizationContext: resolvedHasOrgContext,
+        isAuthLoading,
+        hasPermission,
+        allocatedModules: activeOrg.modules,
+        hasAllocatedModules,
+        moduleStatuses,
+        searchQuery,
+      }),
+    [
+      hasPermission,
+      searchQuery,
+      isSuper,
+      resolvedIsTenantAdmin,
+      resolvedHasOrgContext,
+      isAuthLoading,
+      activeOrg.modules,
+      hasAllocatedModules,
+      moduleStatuses,
+    ]
+  );
 
   return (
     <>
@@ -200,9 +220,9 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
           {/* B. WORKSPACE / ORGANIZATION SWITCHER & MODULE SEARCH               */}
           {/* ================================================================== */}
           <div className="p-3 border-b border-[#E5E7EB] dark:border-white/10 bg-white dark:bg-[#121620] space-y-2 flex-shrink-0">
-            {/* Interactive Organization Switcher (Super Admin) vs Static Badge */}
+            {/* Interactive Organization Switcher (Super Admin or multi-org member) vs Static Badge */}
             {isCollapsed ? (
-              isSuper ? (
+              (canSwitchOrganization ?? isSuper) ? (
                 <button
                   type="button"
                   onClick={onSwitchOrganization}
@@ -225,7 +245,7 @@ export const AppSidebar: React.FC<AppSidebarProps> = ({
                   </div>
                 </div>
               )
-            ) : isSuper ? (
+            ) : (canSwitchOrganization ?? isSuper) ? (
               <button
                 type="button"
                 onClick={onSwitchOrganization}

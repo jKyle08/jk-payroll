@@ -1,18 +1,20 @@
 # PayPulse Blocker and Risk Register
 
-Status date: 2026-11-22. Risks are potential harms; blockers currently prevent a defined gate from proceeding.
+Status date: **2026-12-13 (Asia/Manila)**. Risks are potential harms; blockers currently prevent a defined gate from proceeding.
 
-| ID | Description | Severity | Type / phase | Owner | Status | Resolution / evidence |
-|---|---|---|---|---|---|---|
-| B-01 | P-01 product decision has no formal approval evidence | HIGH | Blocker, 2.2/3.0 | Product Management | OPEN | Record signed Option A or B decision; Phase 3.0 decision register. |
-| B-02 | No designated disposable staging identity and read-only authorization evidenced | CRITICAL | Blocker, 3.0/3.1 | Project Owner | OPEN | Designate target and authorize read-only inventory; do not treat `.env` development target as staging. |
-| B-03 | Authentic PostgreSQL migration and concurrency verification unavailable in Phase 3.1C report | HIGH | Blocker, 3.1C | DB Engineering | OPEN | Provide isolated supported PostgreSQL target and archive actual execution results. |
-| B-04 | Current migration files and worktree changed after reports' recorded baseline; sequence/status conflict | HIGH | Risk / review gate, 3.0/3.1 | Engineering Lead | OPEN | Reconcile files, reports, migration ledger, and current branch before any execution plan. |
-| B-05 | Deployed schema/data conflict density and migration ledger parity unknown for designated staging | HIGH | Blocker, 3.0/3.1 | DB Engineering | OPEN | Authorized read-only inventory and reconciliation report. |
-| B-06 | Phase 3.1 authority, first-owner, invitations, history, last-admin recovery decisions unresolved | HIGH | Blocker, 3.1 | Product + Security | OPEN | Decide and document policy; see Gate 0–1 and Phase 3.0.1/3.0.2 records. |
-| R-01 | Existing worktree contains user modifications and many untracked artifacts/migrations | MEDIUM | Reproducibility risk | Engineering Lead | ACTIVE | Preserve; review/commit process outside this tracker. Git status confirms. |
-| R-02 | Security test suite may contact configured Supabase and write fixtures; project/cleanup not verified | HIGH | Test safety risk | QA / Security | ACTIVE | Do not run integration suite until target and cleanup are verified; see Gate 0–1 report. |
-| R-03 | Static migration review may miss real PostgreSQL ACL, RLS, lock, or concurrency behavior | HIGH | Security risk | DB Security | OPEN | Authentic PG execution and independent review. |
-| R-04 | Production deployment not approved and production readiness criteria remain open | CRITICAL | Release risk | Release authority | OPEN | Close production readiness checklist and obtain formal release approval. |
+| ID | Description | Severity | Type / Phase | Owner | Status | Resolution / Evidence |
+| :--- | :--- | :---: | :--- | :--- | :---: | :--- |
+| **B-01** | Hosted `main` (`fsnfqnbixitmmjmeogml`) Supabase JWT signing secret has not been rotated after prior local `.env` sharing (`P5.6B2-HOSTED-01`), and `.env.main.local` retains an inactive copy (`ALLOW_LOCAL_JWT=false`) | `HIGH` | Blocker, Staging / Prod (`P5.6B`) | Project Owner / Security | `OPEN` | Separate PO authorization required; see [`P5.6B-2-INDEPENDENT-SECURITY-REMEDIATION-ACCEPTANCE.md`](../security/P5.6B-2-INDEPENDENT-SECURITY-REMEDIATION-ACCEPTANCE.md) §9. |
+| **B-02** | Hosted Supabase Staging Validation not yet executed (`custom_access_token_hook`, live RT rotation, `scope='local'` logout revocation, HTTPS `Secure` cookies, migrations `41`–`51`) | `CRITICAL` | Blocker, Staging / Prod (`P5.6A`, `P5.6C`) | Project Owner / DevOps | `OPEN` | Designate disposable staging target and authorize `P5.6C`; see [`P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md`](../architecture/P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md) §6–7. |
+| **B-03** | Production deployment not approved and [`PRODUCTION_RELEASE_CHECKLIST.md`](../PRODUCTION_RELEASE_CHECKLIST.md) remains unchecked | `CRITICAL` | Release Gate | Release Authority | `OPEN` | Complete hosted staging validation, checklist, and formal sign-off ([`SECURITY_PRODUCTION_READINESS.md`](../security/SECURITY_PRODUCTION_READINESS.md)). |
+| **R-01** | Uncommitted working tree (`84` modified tracked files, `74` untracked files, `0` staged on top of `54f595b`) spans Statutory Engine, Module 2/2.1, Module 3, P5.6A, and P5.6B | `MEDIUM` | Reproducibility / Hygiene Risk | Engineering Lead | `ACTIVE` | Review and commit/checkpoint cleanly before branching for template reuse or staging deployment. |
+| **R-02** | Legacy Phase 2 test suite (`tests/security-org-context-phase2.test.ts`) has `10` failing tests (`6` pre-existing `P3-REV-03` + `4` CSRF contract breaks after `P5.6A.4`) | `LOW` | Test-Maintenance Debt | Engineering | `OPEN` | Update tests 11–14 for CSRF contract and reconcile `P3-REV-03` expectations; see [`P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md`](../architecture/P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md) §5–6. |
+| **R-03** | `gitleaks` CLI binary not installed locally (`P5.6B2-SCAN-01`); Node scanner (`scripts/scan-secrets.mjs`) passed but lacks Gitleaks default ruleset | `LOW` | Security Tooling Qualification | DevSecOps | `OPEN` | Run Gitleaks CLI in CI or on an authorized workstation. |
+| **R-04** | Cross-browser auth verification limited to offline Chromium (`Firefox` blocked by Playwright/Juggler mismatch; `Safari` unverified on Windows host) | `LOW` | Browser Compatibility Qualification | QA / Frontend | `OPEN` | Verify Firefox & Safari during staging/CI browser testing. |
+| **R-05** | Bounded low auth qualifications (`A4-REV-05`, `P5.6A.3-QUAL-01..03`: `@supabase/auth-js@2.118.0` lacks `AbortSignal` and 3 targeted logout regression unit tests remain missing) | `LOW` | Technical Qualification (`P5.6A`) | Backend | `OPEN` | Tracked in [`P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md`](../architecture/P5.6A-AUTHENTICATION-FOUNDATION-LOCAL-ACCEPTANCE.md) §4 & §6. |
+| **R-06** | Deferred dev findings (`FIND-S4-02`, `FIND-S4-05` test residual data on `mdonkcclybalmvathrez`, `FIND-S4-06` hook volatility warnings) | `LOW` | Governance / Hygiene | DB Engineering | `DEFERRED` | Tracked in [`PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md`](../security/PAYPULSE_RBAC_SECURITY_FINDINGS_TRACKER.md) §4 & §6. |
 
-No verified schema drift or data conflicts are asserted here; they are unknown until an authorized inventory is completed.
+### Resolved Historical Blockers (Closed Since `2026-11-22`)
+- **Prior `B-01` (P-01 decision):** Resolved as Option C (`AGENTS.md`, Phases 1–3).
+- **Prior `P5.6B-01..07` (Local build safety, env/seed guards, dev `JWT_SECRET` separation, legacy `.env` quarantine):** Resolved locally in `P5.6B.1A–1C` & accepted in `P5.6B.2`.
+- **Prior `P5.6B2-ACL-01`, `P5.6B2-DOC-01`, `P5.6B2-GITLEAKS-02`:** Remediated in `P5.6B.2A` (awaiting PO review).

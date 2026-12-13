@@ -18,6 +18,8 @@ import {
   createOrganizationOnboardingInvitation,
   updateOrganization,
   updateOrganizationSettings,
+  suspendOrganization,
+  reactivateOrganization,
   deleteOrganization,
 } from '../services/client.js';
 
@@ -113,6 +115,40 @@ export function useOrganizationMutations() {
     []
   );
 
+  const suspendOrg = useCallback(
+    async (id: string): Promise<Organization> => {
+      setIsSubmitting(true);
+      setMutationError(null);
+      try {
+        return await suspendOrganization(id);
+      } catch (err: any) {
+        const msg = err.message || 'Failed to suspend organization';
+        setMutationError(msg);
+        throw err;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    []
+  );
+
+  const reactivateOrg = useCallback(
+    async (id: string): Promise<Organization> => {
+      setIsSubmitting(true);
+      setMutationError(null);
+      try {
+        return await reactivateOrganization(id);
+      } catch (err: any) {
+        const msg = err.message || 'Failed to reactivate organization';
+        setMutationError(msg);
+        throw err;
+      } finally {
+        setIsSubmitting(false);
+      }
+    },
+    []
+  );
+
   const deleteOrg = useCallback(
     async (id: string): Promise<boolean> => {
       setIsSubmitting(true);
@@ -137,6 +173,8 @@ export function useOrganizationMutations() {
     createOnboardingInvitation,
     updateOrg,
     updateOrgSettings,
+    suspendOrg,
+    reactivateOrg,
     deleteOrg,
     isSubmitting,
     mutationError,

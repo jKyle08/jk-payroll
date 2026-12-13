@@ -242,19 +242,37 @@ describe('Phases 1–3 Live Supabase PostgreSQL Integration Suite', { timeout: 3
       expect(employeeRole?.organization_id).toBe(testOrgId);
       expect(employeeRole?.role_type).toBe('CUSTOM');
 
-      // Verify Tier 1: organization_modules populated
-      const { data: orgMods } = await serviceClient
-        .from('organization_modules')
-        .select('*')
-        .eq('organization_id', testOrgId);
-      expect(orgMods?.length).toBe(3);
+      // Verify Tier 1: organization_modules populated with the 4 canonical default modules
+      const expectedDefaultModules = ['Department', 'EmployeeProfile', 'RolePermission', 'UserRole'];
 
-      // Verify Tier 2: department_modules populated
-      const { data: deptMods } = await serviceClient
-        .from('department_modules')
-        .select('*')
+      const { data: orgMods, error: orgModsErr } = await serviceClient
+        .from('organization_modules')
+        .select('module_id, is_active, modules!inner(code)')
         .eq('organization_id', testOrgId);
-      expect(deptMods?.length).toBe(3);
+      expect(orgModsErr).toBeNull();
+      expect(orgMods?.length).toBe(4);
+      const orgModIds = (orgMods ?? []).map((row: any) => row.module_id);
+      expect(new Set(orgModIds).size).toBe(4);
+      const orgModCodes = (orgMods ?? [])
+        .map((row: any) => (Array.isArray(row.modules) ? row.modules[0]?.code : row.modules?.code))
+        .sort();
+      expect(orgModCodes).toEqual(expectedDefaultModules);
+      expect(orgModCodes).toContain('UserRole');
+
+      // Verify Tier 2: department_modules populated with the same 4 canonical default modules
+      const { data: deptMods, error: deptModsErr } = await serviceClient
+        .from('department_modules')
+        .select('module_id, modules!inner(code)')
+        .eq('organization_id', testOrgId);
+      expect(deptModsErr).toBeNull();
+      expect(deptMods?.length).toBe(4);
+      const deptModIds = (deptMods ?? []).map((row: any) => row.module_id);
+      expect(new Set(deptModIds).size).toBe(4);
+      const deptModCodes = (deptMods ?? [])
+        .map((row: any) => (Array.isArray(row.modules) ? row.modules[0]?.code : row.modules?.code))
+        .sort();
+      expect(deptModCodes).toEqual(expectedDefaultModules);
+      expect(deptModCodes).toContain('UserRole');
 
       // Verify Tier 3: role_permissions populated for ORG_ADMIN
       const { data: rolePerms } = await serviceClient

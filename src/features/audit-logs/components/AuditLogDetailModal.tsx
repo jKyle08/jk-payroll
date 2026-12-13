@@ -118,12 +118,16 @@ export const AuditLogDetailModal: React.FC<AuditLogDetailModalProps> = ({
     ])
   );
 
+  const resolvedOrganizationName =
+    organizationName ||
+    (log.organization_id === null ? 'Platform (Global)' : log.organization_id);
+
   const sanitizedLogForCopy = {
     action: log.action,
     module: log.module_id,
     entityType: log.entity_type,
     targetRecord: getEntityDisplayName(log),
-    organization: organizationName || 'Apex Health Systems',
+    organization: resolvedOrganizationName,
     actorName: log.actor_name || 'System Automated Process',
     actorEmail: log.actor_email || 'system@paypulse.internal',
     actorRole: log.actor_role_name || 'Super Admin',
@@ -265,7 +269,7 @@ export const AuditLogDetailModal: React.FC<AuditLogDetailModalProps> = ({
                     Organization:
                   </span>
                   <span className="font-semibold text-[#111827] dark:text-[#F8FAFC] truncate max-w-[200px]">
-                    {organizationName || 'Apex Health Systems'}
+                    {resolvedOrganizationName}
                   </span>
                 </div>
               </div>

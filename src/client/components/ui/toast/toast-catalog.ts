@@ -154,12 +154,6 @@ export const MESSAGE_CATALOG = {
     description: 'The invitation token is invalid or has expired (24-hour limit).',
     duration: 5000,
   },
-  'auth.demo_persona_hint': {
-    type: 'info',
-    title: 'Development persona authentication',
-    description: 'Please select one of the 1-click test personas above to authenticate.',
-    duration: 4000,
-  },
 
   // ============================================================================
   // 3. ORGANIZATION & TENANCY DOMAIN
@@ -246,6 +240,18 @@ export const MESSAGE_CATALOG = {
     description: 'An onboarding invitation link was generated for {{email}}.',
     duration: 4000,
   },
+  'users.org_admin_promoted': {
+    type: 'success',
+    title: 'Organization Admin promoted',
+    description: '{{name}} has been promoted to Organization Admin.',
+    duration: 4500,
+  },
+  'users.org_admin_already_assigned': {
+    type: 'info',
+    title: 'Already Organization Admin',
+    description: '{{name}} already holds the Organization Admin role.',
+    duration: 4000,
+  },
 
   // ============================================================================
   // 5. EMPLOYEES & DEPARTMENTS DOMAIN
@@ -278,6 +284,18 @@ export const MESSAGE_CATALOG = {
     type: 'success',
     title: 'Department updated',
     description: 'Department {{name}} has been updated.',
+    duration: 3500,
+  },
+  'employees.department_deactivated': {
+    type: 'info',
+    title: 'Department deactivated',
+    description: 'Department {{name}} has been deactivated. Historical records remain intact and it can be reactivated later.',
+    duration: 4000,
+  },
+  'employees.department_reactivated': {
+    type: 'success',
+    title: 'Department reactivated',
+    description: 'Department {{name}} has been reactivated and restored for operational assignments.',
     duration: 3500,
   },
   'employees.department_deleted': {

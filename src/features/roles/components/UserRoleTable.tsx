@@ -17,6 +17,10 @@ export interface UserRoleTableProps {
   onEdit: (id: string) => void;
   onDelete: (id: string) => void;
   onAddNew: () => void;
+  canPromoteOrgAdmin?: boolean;
+  currentUserId?: string;
+  currentTenantId?: string;
+  onPromoteOrgAdmin?: (item: UserRoleItem) => void;
   startIndex?: number;
   pagination?: React.ReactNode;
 }
@@ -27,6 +31,10 @@ export const UserRoleTable: React.FC<UserRoleTableProps> = ({
   onEdit,
   onDelete,
   onAddNew,
+  canPromoteOrgAdmin = false,
+  currentUserId,
+  currentTenantId,
+  onPromoteOrgAdmin,
   startIndex = 0,
   pagination,
 }) => {
@@ -86,6 +94,10 @@ export const UserRoleTable: React.FC<UserRoleTableProps> = ({
                 index={startIndex + idx}
                 onEdit={onEdit}
                 onDelete={onDelete}
+                canPromoteOrgAdmin={canPromoteOrgAdmin}
+                currentUserId={currentUserId}
+                currentTenantId={currentTenantId}
+                onPromoteOrgAdmin={onPromoteOrgAdmin}
               />
             ))}
           </tbody>

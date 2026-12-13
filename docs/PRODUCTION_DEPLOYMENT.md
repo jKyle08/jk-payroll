@@ -29,11 +29,37 @@ Before deploying database infrastructure, verify your account possesses appropri
   - Database password (or pooler credentials).
   - Supabase CLI Personal Access Token (PAT) configured locally via `supabase login`.
   - Service-Role Secret (`SUPABASE_SERVICE_ROLE_KEY`) restricted strictly to the backend server.
-  - Public Anon Key (`SUPABASE_ANON_KEY`) for browser and unauthenticated ingress.
+  - Public Anon Key (`SUPABASE_ANON_KEY`) consumed server-side by the Express BFF under the accepted P5.6A server-managed session architecture (never bundled into or exposed to browser clients).
 
 ---
 
-## 3. Local Environment Setup
+## 3. Local Environment Setup & Environment Contract
+
+> **Architecture & Verification Notice (P5.6A / P5.6B):** This document describes the target architecture and operational contract. It does **not** certify that staging or production infrastructure has been provisioned, deployed, or verified against live hosted Supabase services.
+
+### Supported `PAYPULSE_ENV` Contract
+
+`PAYPULSE_ENV` and `NODE_ENV` have distinct responsibilities and must not contradict each other:
+
+| `PAYPULSE_ENV` | `NODE_ENV` | Config Source | `ALLOW_LOCAL_JWT` | `STATUTORY_ENCRYPTION_KEY` | `EXPECTED_SUPABASE_PROJECT_REF` |
+| :--- | :--- | :--- | :---: | :---: | :---: |
+| `development` | `development` | `.env.development.local` | Optional (`true`/`false`) | Required at server boot | Fixed (`mdonkcclybalmvathrez`) |
+| `main` | `development` or `production` | `.env.main.local` | Forbidden in `production` | Required at server boot | Fixed (`fsnfqnbixitmmjmeogml`) |
+| `test` | `test` | Offline synthetic (`vitest.config.ts`) | Allowed (`true`) | Validated if supplied | Not required |
+| `staging` | `production` (required) | Platform-injected only (no `.env*`) | Strictly forbidden | Mandatory at startup | Mandatory & verified |
+| `production` | `production` (required) | Platform-injected only (no `.env*`) | Strictly forbidden | Mandatory at startup | Mandatory & verified |
+
+**Client vs. Server Secret Boundary:** All Supabase credentials (`SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`), `JWT_SECRET`, and `STATUTORY_ENCRYPTION_KEY` are **server-only**. Production client builds (`npm run build:client`) disable root `.env` loading (`envDir: false`) and must pass `npm run verify:build:client`.
+
+### Persistent Runtime Requirements (P5.6A BFF Architecture)
+
+Any future staging or production hosting topology must satisfy the following runtime requirements:
+
+1. **Persistent Node.js Runtime:** The Express BFF (`src/server/server.ts`) serves `/api/*` and mediates all Supabase Auth operations (HttpOnly `paypulse_rt` refresh cookie, `paypulse_csrf` double-submit CSRF, memory-only access tokens). Static-only hosting is insufficient.
+2. **Same-Origin Reverse Proxy / Routing:** Browser traffic to the SPA and `/api/*` must terminate on the same canonical HTTPS origin (`ALLOWED_ORIGINS`) with `TRUST_PROXY=true` configured behind the TLS-terminating proxy.
+3. **Background Outbox Worker Lifecycle:** `authInvalidationOutboxService` runs inside the Node.js server process and requires a persistent runtime with graceful `SIGTERM`/`SIGINT` shutdown support.
+
+### Local Setup Steps
 
 1. **Clone repository and install dependencies:**
    ```bash
@@ -42,43 +68,28 @@ Before deploying database infrastructure, verify your account possesses appropri
    npm install
    ```
 
-2. **Configure local environment file (`.env`):**
+2. **Configure environment-specific local file (never use root `.env`):**
+   Copy `.env.example` to `.env.development.local` (for `PAYPULSE_ENV=development`) — root `.env` fallback is disabled in `src/server/config/env.ts`. Run local development via:
    ```bash
-   cp .env.example .env
-   ```
-   Populate values for local development:
-   ```env
-   PORT=3000
-   NODE_ENV=development
-   ALLOWED_ORIGINS=http://localhost:3000,http://localhost:5173
-   TRUST_PROXY=false
-   SUPABASE_URL=https://your-project-ref.supabase.co
-   SUPABASE_ANON_KEY=your-anon-key
-   SUPABASE_SERVICE_ROLE_KEY=your-service-role-key
-   ALLOW_LOCAL_JWT=true
-   JWT_SECRET=your-minimum-32-character-jwt-secret-key-here
-   JWT_ISSUER=jk-payroll
-   JWT_AUDIENCE=jk-payroll-api
+   npm run dev:paypulse
    ```
 
-3. **Verify local build and tests:**
+3. **Verify local build, artifact safety, secret scan, and tests:**
    ```bash
    npm run build
    npm run build:client
+   npm run verify:build:client
+   npm run scan:secrets
    npm test
    ```
 
 ---
 
-## 4. Development & Staging Project Setup
+## 4. Development & Staging Project Isolation
 
-For development / testing deployments:
-1. Active Development Project: `fsnfqnbixitmmjmeogml` (`jKyle08's Project`).
-   - Repurposed as a dedicated **development environment** on 2026-11-21 by project owner authorization.
-   - Initialized cleanly from migrations 1 through 19.
-2. For dedicated staging deployments:
-   - Create a separate staging Supabase project (e.g. `jk-payroll-staging`).
-   - Record its Project Reference ID (e.g. `<STAGING_PROJECT_REF>`).
+1. **Dedicated Development Project (`mdonkcclybalmvathrez`):** Used strictly for local development (`PAYPULSE_ENV=development`) and explicitly opted-in hosted integration tests (`npm run test:hosted`).
+2. **Protected Shared / Main Project (`fsnfqnbixitmmjmeogml`):** Protected against automated tests (`run-hosted-tests.mjs`) and live seeding (`seed-guard.ts`). Never treat `fsnfqnbixitmmjmeogml` as a disposable development or staging target.
+3. **Dedicated Staging Project *(Not Yet Provisioned)*:** Must be provisioned as an independent Supabase project with distinct API keys, `STATUTORY_ENCRYPTION_KEY`, `EXPECTED_SUPABASE_PROJECT_REF`, `PAYPULSE_ENV=staging`, `NODE_ENV=production`, `TRUST_PROXY=true`, and HTTPS-only `ALLOWED_ORIGINS`.
 
 ---
 
@@ -86,8 +97,8 @@ For development / testing deployments:
 
 For production deployments:
 1. Identify the designated Production Supabase project:
-   - Target project: `<PRODUCTION_PROJECT_REF>` (to be provisioned and isolated from development).
-   - Note: Project `fsnfqnbixitmmjmeogml` is NOT production; it is designated for development testing.
+   - Target project: `<PRODUCTION_PROJECT_REF>` (to be provisioned and isolated from development and staging).
+   - Note: Project `fsnfqnbixitmmjmeogml` is the protected shared/main project — it is NOT production and must NOT be treated as a disposable development or staging testing target.
 2. Verify production compute tier, compute add-ons, and automated Point-in-Time Recovery (PITR) are active.
 3. Confirm network restrictions, allowed IP ranges, and SSL enforcement.
 

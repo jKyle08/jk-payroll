@@ -68,9 +68,12 @@ import {
   fetchLegalEntities,
   createLegalEntity,
   updateLegalEntity,
+  deleteLegalEntity,
   saveStatutoryRegistration,
   fetchStatutoryRegistrations,
   updateOrganization,
+  suspendOrganization,
+  reactivateOrganization,
 } from '../services/client.js';
 import { useAuth } from '../../auth/hooks/use-auth.js';
 
@@ -158,7 +161,7 @@ const ALL_MODULES = [
   { code: 'Department', name: 'Department Hierarchy', locked: true },
   { code: 'EmployeeProfile', name: 'Staff & Personnel Directory', locked: true },
   { code: 'RolePermission', name: 'Base RBAC & Scoping', locked: true },
-  { code: 'PayrollComputation', name: 'Payroll Computation Engine', locked: false },
+  { code: 'PayrollProcessing', name: 'Payroll Processing Engine', locked: false },
   { code: 'TypeOfLeave', name: 'Leave Policy Management', locked: false },
   { code: 'RequestForLeave', name: 'Leave Application & Approvals', locked: false },
 ];
@@ -190,6 +193,19 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
   const [showCountryChangeWarning, setShowCountryChangeWarning] = useState(false);
   const [pendingCountryCode, setPendingCountryCode] = useState<string | null>(null);
 
+  // Legal Entity CRUD UI state
+  const [newEntityLegalName, setNewEntityLegalName] = useState('');
+  const [newEntityTradingName, setNewEntityTradingName] = useState('');
+  const [newEntityCountryCode, setNewEntityCountryCode] = useState(organization.countryCode || 'PH');
+  const [newEntityRegNumber, setNewEntityRegNumber] = useState('');
+  const [newEntityIsPrimary, setNewEntityIsPrimary] = useState(false);
+  const [isMutatingEntity, setIsMutatingEntity] = useState(false);
+  const [entityToDelete, setEntityToDelete] = useState<OrganizationLegalEntity | null>(null);
+
+  // SuperAdmin Lifecycle Confirmation state
+  const [lifecycleConfirmAction, setLifecycleConfirmAction] = useState<'suspend' | 'reactivate' | null>(null);
+  const [isLifecycleSubmitting, setIsLifecycleSubmitting] = useState(false);
+
   // SuperAdmin Platform State
   const [adminTier, setAdminTier] = useState<OrganizationTier>(
     organization.tier || organization.planTier || 'Enterprise'
@@ -206,6 +222,24 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
   const [adminEndDate, setAdminEndDate] = useState<string>(
     organization.endDate ? organization.endDate.slice(0, 16) : ''
   );
+
+  // Compute SuperAdmin platform dirty state without mutating state arrays
+  const isPlatformDirty = useMemo(() => {
+    if (!isSuperAdmin) return false;
+    const origTier = organization.tier || organization.planTier || 'Enterprise';
+    const origStatus = organization.status || 'Active';
+    const origModules = [...(organization.modules || ['Department', 'EmployeeProfile', 'RolePermission'])].sort();
+    const currModules = [...adminModules].sort();
+    const origStart = organization.startDate ? organization.startDate.slice(0, 16) : '';
+    const origEnd = organization.endDate ? organization.endDate.slice(0, 16) : '';
+    return (
+      adminTier !== origTier ||
+      adminStatus !== origStatus ||
+      JSON.stringify(currModules) !== JSON.stringify(origModules) ||
+      adminStartDate !== origStart ||
+      adminEndDate !== origEnd
+    );
+  }, [isSuperAdmin, adminTier, adminStatus, adminModules, adminStartDate, adminEndDate, organization]);
 
   const { updateOrgSettings, isSubmitting } = useOrganizationMutations();
 
@@ -389,41 +423,130 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
     setAdminTier(organization.tier || organization.planTier || 'Enterprise');
     setAdminStatus(organization.status || 'Active');
     setAdminModules(organization.modules || ['Department', 'EmployeeProfile', 'RolePermission']);
+    setAdminStartDate(organization.startDate ? organization.startDate.slice(0, 16) : '');
+    setAdminEndDate(organization.endDate ? organization.endDate.slice(0, 16) : '');
     setActiveRegEdits({});
     toast.info('Changes discarded');
+  };
+
+  // Legal Entity CRUD Handlers
+  const reloadLegalEntities = async () => {
+    const entities = await fetchLegalEntities(organization.id);
+    setLegalEntities(entities);
+    const primary = entities.find((e) => e.isPrimary) || entities[0] || null;
+    setPrimaryLegalEntity(primary);
+    if (primary) {
+      const regs = await fetchStatutoryRegistrations(organization.id, primary.id);
+      setRegistrations(regs);
+    } else {
+      setRegistrations([]);
+    }
+  };
+
+  const handleCreateLegalEntity = async () => {
+    if (!newEntityLegalName.trim()) {
+      toast.warning('validation.failed', { reason: 'Legal name is required' });
+      return;
+    }
+    setIsMutatingEntity(true);
+    try {
+      await createLegalEntity(organization.id, {
+        legalName: newEntityLegalName.trim(),
+        tradingName: newEntityTradingName.trim() || undefined,
+        countryCode: newEntityCountryCode.toUpperCase(),
+        registrationNumber: newEntityRegNumber.trim() || undefined,
+        isPrimary: newEntityIsPrimary || legalEntities.length === 0,
+        status: 'Active',
+      });
+      setNewEntityLegalName('');
+      setNewEntityTradingName('');
+      setNewEntityRegNumber('');
+      setNewEntityIsPrimary(false);
+      await reloadLegalEntities();
+      toast.success('organization.updated', { name: 'Legal entity registered' });
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to create legal entity');
+    } finally {
+      setIsMutatingEntity(false);
+    }
+  };
+
+  const handleSetPrimaryLegalEntity = async (entity: OrganizationLegalEntity) => {
+    setIsMutatingEntity(true);
+    try {
+      await updateLegalEntity(organization.id, entity.id, { isPrimary: true });
+      await reloadLegalEntities();
+      toast.success('organization.updated', { name: `${entity.legalName} set as primary` });
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to set primary legal entity');
+    } finally {
+      setIsMutatingEntity(false);
+    }
+  };
+
+  const handleConfirmDeleteLegalEntity = async () => {
+    if (!entityToDelete) return;
+    setIsMutatingEntity(true);
+    try {
+      await deleteLegalEntity(organization.id, entityToDelete.id);
+      setEntityToDelete(null);
+      await reloadLegalEntities();
+      toast.success('organization.updated', { name: 'Legal entity removed' });
+    } catch (err: any) {
+      toast.error(err.message || 'Failed to delete legal entity');
+    } finally {
+      setIsMutatingEntity(false);
+    }
+  };
+
+  // SuperAdmin Lifecycle Handlers (Suspend / Reactivate)
+  const handleConfirmLifecycle = async () => {
+    if (!lifecycleConfirmAction || !isSuperAdmin) return;
+    setIsLifecycleSubmitting(true);
+    try {
+      const updated =
+        lifecycleConfirmAction === 'suspend'
+          ? await suspendOrganization(organization.id)
+          : await reactivateOrganization(organization.id);
+      setAdminStatus(updated.status || (lifecycleConfirmAction === 'suspend' ? 'Suspended' : 'Active'));
+      setLifecycleConfirmAction(null);
+      toast.success('organization.updated', {
+        name: `${organization.name} ${lifecycleConfirmAction === 'suspend' ? 'suspended' : 'reactivated'}`,
+      });
+      if (onSuccess) onSuccess(updated);
+    } catch (err: any) {
+      toast.error(err.message || `Failed to ${lifecycleConfirmAction} organization`);
+    } finally {
+      setIsLifecycleSubmitting(false);
+    }
   };
 
   // Save changes
   const onSubmit = async (formData: UpdateOrganizationSettingsInput) => {
     try {
-      // 1. Submit tenant configuration settings
-      const updated = await updateOrgSettings(organization.id, formData);
+      let latestOrg: Organization | undefined;
 
-      // 2. If SuperAdmin modified platform administrative properties, submit to administrative route
-      if (isSuperAdmin) {
-        const adminChanged =
-          adminTier !== (organization.tier || organization.planTier) ||
-          adminStatus !== organization.status ||
-          JSON.stringify(adminModules.sort()) !== JSON.stringify((organization.modules || []).sort()) ||
-          adminStartDate !== (organization.startDate ? organization.startDate.slice(0, 16) : '') ||
-          adminEndDate !== (organization.endDate ? organization.endDate.slice(0, 16) : '');
+      // 1. Submit tenant configuration settings when form fields changed
+      if (isDirty) {
+        latestOrg = await updateOrgSettings(organization.id, formData);
+      }
 
-        if (adminChanged) {
-          await updateOrganization(organization.id, {
-            tier: adminTier,
-            planTier: adminTier,
-            status: adminStatus,
-            modules: adminModules,
-            startDate: adminStartDate || null,
-            endDate: adminEndDate || null,
-          });
-        }
+      // 2. If SuperAdmin modified platform administrative properties, submit to SuperAdmin route
+      if (isSuperAdmin && isPlatformDirty) {
+        latestOrg = await updateOrganization(organization.id, {
+          tier: adminTier,
+          planTier: adminTier,
+          status: adminStatus,
+          modules: [...adminModules],
+          startDate: adminStartDate || null,
+          endDate: adminEndDate || null,
+        });
       }
 
       toast.success('organization.updated', { name: formData.name || organization.name });
       reset(formData);
-      if (onSuccess && updated) {
-        onSuccess(updated);
+      if (onSuccess && latestOrg) {
+        onSuccess(latestOrg);
       }
     } catch (err: any) {
       toast.error(err.message || 'Failed to save organization settings');
@@ -739,61 +862,143 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
               <div className="space-y-6 animate-in fade-in-50 duration-150">
                 <div className="border-b border-slate-100 dark:border-white/10 pb-4">
                   <h2 className="text-base font-bold text-slate-900 dark:text-[#F8FAFC]">
-                    Legal Entities & Company Registrations
+                    Legal Entities &amp; Company Registrations
                   </h2>
                   <p className="text-xs text-slate-500 dark:text-[#94A3B8] mt-0.5">
                     Legally registered business entities responsible for corporate registrations, tax liabilities, and statutory compliance.
                   </p>
                 </div>
 
-                {primaryLegalEntity ? (
-                  <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#141924] space-y-4">
-                    <div className="flex items-center justify-between">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-8 h-8 rounded-lg bg-slate-900 dark:bg-[#181D2A] text-amber-300 dark:text-[#CBD5E1] border dark:border-white/10 flex items-center justify-center font-bold text-xs">
-                          {primaryLegalEntity.countryCode}
+                {legalEntities.length > 0 ? (
+                  <div className="space-y-3">
+                    {legalEntities.map((entity) => (
+                      <div
+                        key={entity.id}
+                        className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-slate-50 dark:bg-[#141924] space-y-3"
+                      >
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <div className="flex items-center gap-2.5">
+                            <div className="w-8 h-8 rounded-lg bg-slate-900 dark:bg-[#181D2A] text-amber-300 dark:text-[#CBD5E1] border dark:border-white/10 flex items-center justify-center font-bold text-xs">
+                              {entity.countryCode}
+                            </div>
+                            <div>
+                              <h4 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                                {entity.legalName}
+                              </h4>
+                              <span className="text-[11px] text-slate-400 dark:text-[#64748B] font-mono">
+                                Country: {entity.countryCode} • Reg #{entity.registrationNumber || 'N/A'}
+                              </span>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            {entity.isPrimary ? (
+                              <Badge variant="neutral" size="sm">
+                                Primary Legal Entity
+                              </Badge>
+                            ) : (
+                              <>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={isMutatingEntity}
+                                  onClick={() => handleSetPrimaryLegalEntity(entity)}
+                                >
+                                  Set as Primary
+                                </Button>
+                                <Button
+                                  type="button"
+                                  variant="secondary"
+                                  size="sm"
+                                  disabled={isMutatingEntity}
+                                  onClick={() => setEntityToDelete(entity)}
+                                >
+                                  Remove
+                                </Button>
+                              </>
+                            )}
+                          </div>
                         </div>
-                        <div>
-                          <h4 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
-                            {primaryLegalEntity.legalName}
-                          </h4>
-                          <span className="text-[11px] text-slate-400 dark:text-[#64748B] font-mono">
-                            Country: {primaryLegalEntity.countryCode} • Reg #{primaryLegalEntity.registrationNumber || 'N/A'}
-                          </span>
-                        </div>
-                      </div>
-                      <Badge variant="neutral" size="sm">
-                        Primary Legal Entity
-                      </Badge>
-                    </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-2 text-xs">
-                      <div>
-                        <span className="text-slate-400 dark:text-[#64748B] block text-[11px]">Trading Name:</span>
-                        <span className="font-semibold text-slate-800 dark:text-[#F8FAFC]">
-                          {primaryLegalEntity.tradingName || primaryLegalEntity.legalName}
-                        </span>
+                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1 text-xs">
+                          <div>
+                            <span className="text-slate-400 dark:text-[#64748B] block text-[11px]">Trading Name:</span>
+                            <span className="font-semibold text-slate-800 dark:text-[#F8FAFC]">
+                              {entity.tradingName || entity.legalName}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-slate-400 dark:text-[#64748B] block text-[11px]">Entity Status:</span>
+                            <span className="font-semibold text-emerald-600 dark:text-emerald-400">
+                              {entity.status}
+                            </span>
+                          </div>
+                        </div>
                       </div>
-                      <div>
-                        <span className="text-slate-400 dark:text-[#64748B] block text-[11px]">Entity Status:</span>
-                        <span className="font-semibold text-emerald-600 dark:text-emerald-400">
-                          {primaryLegalEntity.status}
-                        </span>
-                      </div>
-                    </div>
+                    ))}
                   </div>
                 ) : (
                   <div className="p-6 rounded-xl border border-dashed border-slate-300 dark:border-white/10 text-center text-xs text-slate-500 dark:text-[#64748B]">
-                    No primary legal entity registered yet. One will be created automatically upon save.
+                    No legal entities registered yet. Register your primary legal entity below.
                   </div>
                 )}
 
-                <div className="p-4 rounded-xl bg-blue-50/50 dark:bg-blue-500/10 border border-blue-200/60 dark:border-blue-500/20 flex items-start gap-3">
-                  <Info className="w-4 h-4 text-blue-600 dark:text-blue-400 flex-shrink-0 mt-0.5" />
-                  <div className="text-xs text-blue-900 dark:text-blue-300">
-                    <span className="font-semibold">Normalized Multi-Entity Architecture:</span> Every organization
-                    maintains a designated primary registered company. Additional subsidiaries and international branches
-                    can be registered at the database level while maintaining strict tenant isolation.
+                {/* Register New Legal Entity Form */}
+                <div className="p-4 rounded-xl border border-slate-200 dark:border-white/10 bg-white dark:bg-[#121620] space-y-3">
+                  <h3 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                    Register Legal Entity
+                  </h3>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <input
+                      type="text"
+                      placeholder="Registered Legal Name *"
+                      value={newEntityLegalName}
+                      onChange={(e) => setNewEntityLegalName(e.target.value)}
+                      className="h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#141924] text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Trading / DBA Name"
+                      value={newEntityTradingName}
+                      onChange={(e) => setNewEntityTradingName(e.target.value)}
+                      className="h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#141924] text-xs"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Country Code (e.g. PH)"
+                      maxLength={2}
+                      value={newEntityCountryCode}
+                      onChange={(e) => setNewEntityCountryCode(e.target.value.toUpperCase())}
+                      className="h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#141924] text-xs font-mono"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Registration Number (SEC / DTI)"
+                      value={newEntityRegNumber}
+                      onChange={(e) => setNewEntityRegNumber(e.target.value)}
+                      className="h-9 px-3 rounded-lg border border-slate-200 dark:border-white/10 bg-white dark:bg-[#141924] text-xs font-mono"
+                    />
+                  </div>
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                    <label className="inline-flex items-center gap-2 text-xs text-slate-600 dark:text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={newEntityIsPrimary || legalEntities.length === 0}
+                        disabled={legalEntities.length === 0}
+                        onChange={(e) => setNewEntityIsPrimary(e.target.checked)}
+                        className="rounded border-slate-300"
+                      />
+                      Designate as Primary Legal Entity
+                    </label>
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      disabled={isMutatingEntity || !newEntityLegalName.trim()}
+                      onClick={handleCreateLegalEntity}
+                    >
+                      {isMutatingEntity ? 'Saving...' : 'Add Legal Entity'}
+                    </Button>
                   </div>
                 </div>
               </div>
@@ -1487,6 +1692,36 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
                     })}
                   </div>
                 </div>
+                {/* Lifecycle Controls (Suspend / Reactivate — SuperAdmin Only) */}
+                <div className="p-4 rounded-xl border border-amber-500/30 bg-amber-50/40 dark:bg-amber-950/20 flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <h4 className="text-xs font-bold text-slate-900 dark:text-[#F8FAFC]">
+                      Organization Lifecycle Control
+                    </h4>
+                    <p className="text-[11px] text-slate-500 dark:text-[#94A3B8]">
+                      Current status: <span className="font-semibold">{organization.status || 'Active'}</span>. Suspending locks tenant access while preserving all historical &amp; audit records.
+                    </p>
+                  </div>
+                  {organization.status === 'Suspended' ? (
+                    <Button
+                      type="button"
+                      variant="primary"
+                      size="sm"
+                      onClick={() => setLifecycleConfirmAction('reactivate')}
+                    >
+                      Reactivate Organization
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="secondary"
+                      size="sm"
+                      onClick={() => setLifecycleConfirmAction('suspend')}
+                    >
+                      Suspend Organization
+                    </Button>
+                  )}
+                </div>
               </div>
             )}
           </div>
@@ -1495,7 +1730,7 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
         {/* 3. PERSISTENT SAVE ACTION AREA (BOTTOM ACTION BAR) */}
         <div className="sticky bottom-0 z-40 bg-white/95 dark:bg-[#181D2A]/95 backdrop-blur-md border border-slate-200 dark:border-white/12 rounded-2xl py-3.5 px-6 shadow-xl dark:shadow-[0_8px_32px_rgba(0,0,0,0.6)] flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-2.5 text-xs">
-            {isDirty ? (
+            {(isDirty || isPlatformDirty) ? (
               <span className="inline-flex items-center gap-2 font-medium text-amber-600 dark:text-amber-400">
                 <span className="w-2.5 h-2.5 rounded-full bg-amber-500 animate-pulse" />
                 <span>You have unsaved changes in this organization configuration.</span>
@@ -1514,7 +1749,7 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
               variant="secondary"
               size="md"
               onClick={handleDiscard}
-              disabled={!isDirty || isSubmitting}
+              disabled={!(isDirty || isPlatformDirty) || isSubmitting}
               leftIcon={<RotateCcw className="w-3.5 h-3.5" />}
             >
               Discard Changes
@@ -1524,7 +1759,7 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
               type="submit"
               variant="primary"
               size="md"
-              disabled={!isDirty || isSubmitting}
+              disabled={!(isDirty || isPlatformDirty) || isSubmitting}
               leftIcon={
                 isSubmitting ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -1538,6 +1773,36 @@ export const OrganizationSettingsForm: React.FC<OrganizationSettingsFormProps> =
           </div>
         </div>
       </form>
+
+      {/* Confirmation Dialog for Deleting Non-Primary Legal Entity */}
+      <ConfirmDialog
+        isOpen={Boolean(entityToDelete)}
+        title="Remove Legal Entity?"
+        description={`Are you sure you want to remove "${entityToDelete?.legalName}"? Associated statutory registrations for this entity will be removed.`}
+        confirmLabel="Remove Entity"
+        cancelLabel="Cancel"
+        isDestructive
+        isLoading={isMutatingEntity}
+        onConfirm={handleConfirmDeleteLegalEntity}
+        onClose={() => setEntityToDelete(null)}
+      />
+
+      {/* Confirmation Dialog for SuperAdmin Lifecycle Action (Suspend / Reactivate) */}
+      <ConfirmDialog
+        isOpen={Boolean(lifecycleConfirmAction)}
+        title={lifecycleConfirmAction === 'suspend' ? 'Suspend Organization?' : 'Reactivate Organization?'}
+        description={
+          lifecycleConfirmAction === 'suspend'
+            ? `Suspending "${organization.name}" will immediately block tenant member access while preserving all historical data and immutable audit records.`
+            : `Reactivating "${organization.name}" will restore tenant access for active organization members.`
+        }
+        confirmLabel={lifecycleConfirmAction === 'suspend' ? 'Confirm Suspension' : 'Confirm Reactivation'}
+        cancelLabel="Cancel"
+        isDestructive={lifecycleConfirmAction === 'suspend'}
+        isLoading={isLifecycleSubmitting}
+        onConfirm={handleConfirmLifecycle}
+        onClose={() => setLifecycleConfirmAction(null)}
+      />
 
       {/* Confirmation Dialog for Country Switching */}
       <ConfirmDialog

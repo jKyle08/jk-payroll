@@ -6,13 +6,19 @@
   "main": "dist/server/server.js",
   "scripts": {
     "dev": "tsx watch src/server/server.ts",
+    "dev:paypulse": "node scripts/run-with-env.mjs development tsx watch src/server/server.ts",
+    "dev:main": "node scripts/run-with-env.mjs main tsx watch src/server/server.ts",
     "build": "tsc",
     "start": "node dist/server/server.js",
     "test": "vitest run --hookTimeout 30000 --testTimeout 30000",
     "test:watch": "vitest",
+    "test:hosted": "node scripts/run-hosted-tests.mjs",
     "seed:live": "tsx scripts/seed-live-supabase.ts",
     "client": "vite",
-    "build:client": "vite build"
+    "build:client": "vite build --mode production",
+    "verify:build:client": "node scripts/verify-production-build.mjs",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "check:env-isolation": "node scripts/check-env-isolation.mjs"
   },
   "keywords": [
     "payroll",
@@ -40,6 +46,7 @@
   },
   "devDependencies": {
     "@electric-sql/pglite": "^0.5.17",
+    "@playwright/test": "^1.65.2",
     "@tailwindcss/postcss": "^4.0.0",
     "@types/cors": "^2.8.17",
     "@types/express": "^5.0.0",

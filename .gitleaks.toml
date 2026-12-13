@@ -1,0 +1,71 @@
+# ==============================================================================
+# PAYPULSE (JK PAYROLL) — GITLEAKS SECRET SCANNING CONFIGURATION
+# Phase: P5.6B.1B (Finding P5.6B-07)
+# Usage: gitleaks detect --config .gitleaks.toml --redact
+#        npm run scan:secrets
+# ==============================================================================
+
+title = "PayPulse (JK Payroll) Secret Scanning Rules"
+
+[extend]
+useDefault = true
+
+[[rules]]
+id = "paypulse-supabase-secret-key"
+description = "Supabase service/secret API key (sb_secret_*)"
+regex = '''sb_secret_[A-Za-z0-9_-]{16,}'''
+tags = ["supabase", "secret", "high"]
+
+[[rules]]
+id = "paypulse-supabase-publishable-key"
+description = "Supabase publishable API key (sb_publishable_*)"
+regex = '''sb_publishable_[A-Za-z0-9_-]{16,}'''
+tags = ["supabase", "key"]
+
+[[rules]]
+id = "paypulse-jwt-literal"
+description = "Hardcoded 3-segment JWT literal"
+regex = '''eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}'''
+tags = ["jwt", "secret"]
+
+[[rules]]
+id = "paypulse-postgres-uri-with-credentials"
+description = "PostgreSQL connection URI containing embedded credentials"
+regex = '''postgres(?:ql)?://[^/\s:'"]+:[^/\s@'"]+@[^\s'"]+'''
+tags = ["postgres", "database", "secret"]
+
+[[rules]]
+id = "paypulse-private-key-pem"
+description = "PEM-encoded private key block"
+regex = '''-----BEGIN [A-Z ]*PRIVATE KEY-----'''
+tags = ["private-key", "secret"]
+
+[[rules]]
+id = "paypulse-legacy-demo-password"
+description = "Retired hardcoded PayPulse demo administrator password"
+regex = '''(?:SuperAdmin\d{4}!|ApexAdmin\d{4}!)'''
+tags = ["password", "demo-credential"]
+
+[allowlist]
+description = "Narrowly scoped allowlist for generated outputs, dependencies, and synthetic unit test fixtures"
+paths = [
+  '''^node_modules/''',
+  '''^dist/''',
+  '''^test-results/''',
+  '''^package-lock\.json$''',
+  '''^tests/security-express-hardening-phase6\.test\.ts$''',
+  '''^tests/security-auth-phase1\.test\.ts$''',
+  '''^tests/stage1-environment-isolation\.test\.ts$''',
+  '''^tests/stage1-corrective-remediation\.test\.ts$''',
+  '''^tests/module3-phase-p5-6a-1-r2-remediation\.test\.ts$''',
+  '''^tests/p5-6b-1a-production-build-safety\.test\.ts$''',
+  '''^tests/p5-6b-1b-local-security-controls\.test\.ts$''',
+]
+stopwords = [
+  "placeholder",
+  "your-supabase-anon-key",
+  "your-supabase-service-role-key",
+  "your-minimum-32-character-jwt-secret-key-here",
+  "your-dedicated-minimum-32-char-statutory-encryption-key-here",
+  "postgres://user:secretpass@host",
+]

@@ -4,7 +4,7 @@
 // File: src/client/layouts/AppLayout.tsx
 // ==============================================================================
 
-import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import React, { useState, useEffect, useMemo, useCallback, useRef } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { SidebarProvider, useSidebar } from '../components/layout/SidebarContext.js';
 import { AppSidebar } from '../components/layout/AppSidebar.js';
@@ -18,6 +18,8 @@ import { OrganizationContext } from '../components/layout/sidebar.js';
 import { PERMISSIONS } from '../../shared/constants/permissions.js';
 import { toast } from '../components/ui/index.js';
 import { useTheme } from '../core/theme/ThemeContext.js';
+import { useSystemAvailability } from '../../features/system-state/index.js';
+import { useAuth } from '../../features/auth/hooks/use-auth.js';
 
 export interface AppLayoutProps {
   children?: React.ReactNode;
@@ -106,6 +108,10 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
 
   // Centralized Theme state from ThemeContext
   const { resolvedTheme, toggleTheme } = useTheme();
+  const { availability, isLoading: isAvailabilityLoading } = useSystemAvailability();
+  const { user: authUser, switchOrganization, isSwitchingOrganization, logout } = useAuth();
+  const switchLockRef = useRef(false);
+  const logoutLockRef = useRef(false);
 
   // Keep internal state in sync with updated props from session wrapper
   useEffect(() => {
@@ -134,23 +140,79 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
     setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
   }, []);
 
-  // Handlers for Scope / Account Switcher
-  const handleSelectScope = useCallback((org: Organization) => {
-    setActiveTenantCode(org.code);
-    setCurrentUser((prev) => ({
-      ...prev,
-      tenantId: org.id,
-      tenantName: org.name,
-      tenantCode: org.code,
-    }));
-    setIsSwitcherOpen(false);
-    toast.info('organization.switched', { name: org.name, code: org.code });
-  }, []);
+  // Handlers for Scope / Account Switcher (P5.1: fail-closed backend-verified transition)
+  const handleSelectScope = useCallback(
+    async (org: Organization): Promise<boolean> => {
+      if (switchLockRef.current || isSwitchingOrganization) {
+        return false;
+      }
+      if (!org?.id || org.id === currentUser.tenantId) {
+        setIsSwitcherOpen(false);
+        return true;
+      }
 
-  const handleLogout = useCallback(() => {
-    toast.info('auth.logout_success');
-    navigate('/login');
-  }, [navigate]);
+      switchLockRef.current = true;
+      try {
+        const result = await switchOrganization(org.id);
+
+        setActiveTenantCode(result.user.tenantCode);
+        setUserPermissions(result.user.effectivePermissions);
+        setCurrentUser((prev) => ({
+          ...prev,
+          tenantId: result.user.tenantId,
+          tenantName: result.user.tenantName,
+          tenantCode: result.user.tenantCode,
+          departmentName: result.user.departmentName || 'General',
+          isOrganizationOwner: Boolean(result.user.isOrganizationOwner),
+          role: result.user.isSuperAdmin
+            ? 'Super Admin'
+            : result.user.isTenantAdmin
+              ? 'Tenant Admin'
+              : 'Staff',
+        }));
+        setIsSwitcherOpen(false);
+        toast.info('organization.switched', {
+          name: result.user.tenantName,
+          code: result.user.tenantCode,
+        });
+        return true;
+      } catch (err: any) {
+        const message =
+          typeof err?.message === 'string' && err.message.trim()
+            ? err.message.trim()
+            : 'Unable to switch organization. Your current organization remains active.';
+        toast.error({
+          title: 'Organization Switch Failed',
+          description: message,
+        });
+        return false;
+      } finally {
+        switchLockRef.current = false;
+      }
+    },
+    [currentUser.tenantId, isSwitchingOrganization, switchOrganization]
+  );
+
+  const handleLogout = useCallback(async () => {
+    if (logoutLockRef.current) {
+      return;
+    }
+    logoutLockRef.current = true;
+    try {
+      const result = await logout(undefined, true);
+      setUserPermissions([]);
+      if (result.backendCookieCleared) {
+        toast.info('auth.logout_success');
+      } else {
+        toast.warning('Signed out locally', {
+          description: result.message,
+        });
+      }
+      navigate('/login');
+    } finally {
+      logoutLockRef.current = false;
+    }
+  }, [logout, navigate]);
 
   const isSuperAdmin = Boolean(
     currentUser.role === 'Super Admin' ||
@@ -174,6 +236,10 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
     }
   }, [currentUser.tenantId, navigate]);
 
+  const canSwitchOrganization = Boolean(
+    isSuperAdmin || (Array.isArray(authUser?.organizations) && authUser.organizations.length > 1)
+  );
+
   // Convert organization context for Sidebar
   const orgContext: OrganizationContext = useMemo(
     () => ({
@@ -183,10 +249,11 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
       slug: (currentUser.tenantName || 'Apex Health Systems')
         .toLowerCase()
         .replace(/\s+/g, '-'),
+      modules: availability?.organization?.allocatedModules,
       sector: 'Healthcare & Payroll',
       currency: 'USD ($)',
     }),
-    [activeTenantCode, currentUser.tenantName, currentUser.tenantId]
+    [activeTenantCode, currentUser.tenantName, currentUser.tenantId, availability?.organization?.allocatedModules]
   );
 
   return (
@@ -205,9 +272,15 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
         activePath={activePath}
         userPermissions={userPermissions}
         isSuperAdmin={isSuperAdmin}
+        isTenantAdmin={Boolean(!isSuperAdmin && currentUser.role === 'Tenant Admin')}
+        canSwitchOrganization={canSwitchOrganization}
+        hasOrganizationContext={Boolean(currentUser.tenantId && currentUser.tenantId.trim())}
+        isAuthLoading={isAvailabilityLoading && !availability}
         roleName={currentUser.role}
         organization={orgContext}
         tenantCode={activeTenantCode}
+        hasAllocatedModules={availability?.organization?.hasAllocatedModules}
+        moduleStatuses={availability?.modules}
         onNavigate={(path) => navigate(path)}
         onSwitchOrganization={() => setIsSwitcherOpen(true)}
       />
@@ -251,9 +324,16 @@ const AppLayoutContent: React.FC<AppLayoutProps> = ({
       {/* Scope / Account Switcher Modal */}
       <OrganizationSwitcherModal
         isOpen={isSwitcherOpen}
-        onClose={() => setIsSwitcherOpen(false)}
+        onClose={() => {
+          if (!switchLockRef.current && !isSwitchingOrganization) {
+            setIsSwitcherOpen(false);
+          }
+        }}
         currentOrgId={currentUser.tenantId}
         onSelectOrg={handleSelectScope}
+        isSwitching={isSwitchingOrganization}
+        isSuperAdmin={isSuperAdmin}
+        authorizedOrganizations={authUser?.organizations}
       />
     </div>
   );

@@ -23,7 +23,8 @@ import {
   fetchDepartmentById,
   createDepartment,
   updateDepartment,
-  deleteDepartment,
+  deactivateDepartment,
+  reactivateDepartment,
   fetchDepartmentTree,
   DEFAULT_DEPARTMENT_ORGANIZATIONS,
 } from '../src/features/departments/index.js';
@@ -177,9 +178,9 @@ describe('Department Service CRUD Lifecycle & KPI Metrics', () => {
     db.resetTestData();
   });
 
-  it('lists enriched departments with KPI metrics (total, active, root, sub)', () => {
+  it('lists enriched departments with KPI metrics (total, active, root, sub)', async () => {
     const orgId = '00000000-0000-0000-0000-000000000001';
-    const result = departmentService.listDepartments({ organizationId: orgId });
+    const result = await departmentService.listDepartments({ organizationId: orgId });
 
     expect(result.items.length).toBeGreaterThanOrEqual(1);
     expect(result.total).toBe(result.items.length);
@@ -191,13 +192,14 @@ describe('Department Service CRUD Lifecycle & KPI Metrics', () => {
     expect(first.organizationName).toBeDefined();
     expect(first.depthLabel).toBeDefined();
     expect(first.treePath).toBeDefined();
+    expect(typeof first.memberCount).toBe('number');
   });
 
-  it('executes full CRUD lifecycle on Department', () => {
+  it('executes full ADR-012 CRUD & lifecycle (create, read, update, deactivate, reactivate) and blocks physical delete', async () => {
     const orgId = '00000000-0000-0000-0000-000000000001';
 
     // 1. Create
-    const created = departmentService.createDepartment({
+    const created = await departmentService.createDepartment({
       organizationId: orgId,
       code: 'PIO-DEV',
       name: 'Public Information Dev Division',
@@ -210,12 +212,12 @@ describe('Department Service CRUD Lifecycle & KPI Metrics', () => {
     expect(created.depth).toBe(0);
 
     // 2. Read by ID
-    const fetched = departmentService.getDepartmentById(created.id);
+    const fetched = await departmentService.getDepartmentById(created.id);
     expect(fetched).toBeDefined();
     expect(fetched?.name).toBe('Public Information Dev Division');
 
     // 3. Update
-    const updated = departmentService.updateDepartment(created.id, {
+    const updated = await departmentService.updateDepartment(created.id, {
       name: 'Public Information and Press Division',
       description: 'Updated operational description',
     });
@@ -223,12 +225,23 @@ describe('Department Service CRUD Lifecycle & KPI Metrics', () => {
     expect(updated.name).toBe('Public Information and Press Division');
     expect(updated.description).toBe('Updated operational description');
 
-    // 4. Delete
-    const deleted = departmentService.deleteDepartment(created.id);
-    expect(deleted).toBe(true);
+    // 4. Physical deletion is prohibited (ADR-012)
+    await expect(departmentService.deleteDepartment(created.id)).rejects.toThrow(
+      /Physical deletion of departments is prohibited/i
+    );
 
-    const fetchDeleted = departmentService.getDepartmentById(created.id);
-    expect(fetchDeleted).toBeUndefined();
+    // 5. Deactivate & preserve identity
+    const deactivated = await departmentService.deactivateDepartment(created.id, 'Restructuring');
+    expect(deactivated.id).toBe(created.id);
+    expect(deactivated.isActive).toBe(false);
+
+    const fetchedInactive = await departmentService.getDepartmentById(created.id);
+    expect(fetchedInactive?.isActive).toBe(false);
+
+    // 6. Reactivate & preserve identity
+    const reactivated = await departmentService.reactivateDepartment(created.id);
+    expect(reactivated.id).toBe(created.id);
+    expect(reactivated.isActive).toBe(true);
   });
 });
 
@@ -246,7 +259,8 @@ describe('Department Client Exports & UI Components', () => {
     expect(typeof fetchDepartmentById).toBe('function');
     expect(typeof createDepartment).toBe('function');
     expect(typeof updateDepartment).toBe('function');
-    expect(typeof deleteDepartment).toBe('function');
+    expect(typeof deactivateDepartment).toBe('function');
+    expect(typeof reactivateDepartment).toBe('function');
     expect(typeof fetchDepartmentTree).toBe('function');
     expect(DEFAULT_DEPARTMENT_ORGANIZATIONS).toBeDefined();
   });

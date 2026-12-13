@@ -1,0 +1,34 @@
+# PAYPULSE — V4 SECURITY DEFECT TRACEABILITY MATRIX
+
+**Document Reference:** `docs/security/PAYPULSE_RBAC_SECURITY_DEFECT_TRACEABILITY_V4.md`  
+**Document Version:** `4.0.0-SECURITY-DEFECT-TRACEABILITY`  
+**Date:** November 26, 2026  
+**Project:** PayPulse (JK Payroll)  
+**Execution Mode:** **STRICTLY DOCUMENTATION-ONLY**  
+**Implementation Status:** **NOT AUTHORIZED**
+
+---
+
+## 1. THIRD INDEPENDENT CHALLENGE FINDINGS (`V3-CHAL-01` THROUGH `V3-CHAL-06`) — V4 CORRECTIVE MAPPING
+
+| Finding ID | Sev. | Root Cause (`SCHEMA`/`SOURCE-VERIFIED`) | Affected Repo & V3 Locations | V4 Targeted Correction (`DESIGN_V4.md`) | Acceptance Gate & Test(s) | Residual Risk | V4 Status |
+| :--- | :---: | :--- | :--- | :--- | :--- | :--- | :---: |
+| **V3-CHAL-01** | **HIGH** | V3 SQL referenced nonexistent `rp.action_id` (`42703`), omitted `NOT NULL` `role_permissions.organization_id` (`23502`), omitted org filter on `DELETE`, called 1-arg `get_ancestor_department_ids(uuid)` (`42883`), left `v_support_sid` permanently `NULL` in `record_audit_log()`, and omitted `auth_invalidation_outbox` DDL. | `20261104000001:280-286`; `20261104000002:85-112`; `DESIGN_V3.md` §2.7, §4.2 | Corrected every SQL reference to `rp.module_action_id` + `rp.organization_id`, 2-arg `get_ancestor_department_ids(p_org, p_dept)` TABLE return, populated & independently validated `v_support_sid` in `record_audit_log()`, published complete `auth_invalidation_outbox` DDL (`DESIGN_V4.md` §2, §6). | `V4-G01` | Requires PG15+ compilation & execution during future authorized testing. | `DESIGN CORRECTION DOCUMENTED — NOT IMPLEMENTED — NOT INDEPENDENTLY VALIDATED` |
+| **V3-CHAL-02** | **HIGH** | Non-locking pre-read of active delegates before L1 missed concurrent `rpc_create_role_delegation` (`10 -> 11` or `50 -> 51`), leaving newly created delegates un-invalidated under Tier B. | `DESIGN_V3.md` §2.7 Step 0, §5.2, §6.1; `DEPENDENCY_GRAPH_V3.md` §2, §4 | Symmetric locking (`rpc_create_role_delegation` locks parent dept/role/delegator `FOR SHARE`) + mandatory post-L2/L3/L4 delegate-set drift check raising retryable `SQLSTATE 40001` before any mutation (`DESIGN_V4.md` §3). | `V4-G02` (`V4-DEL-T07`) | Bounded 3-retry `40001` loop must be tested under high contention in PG15+ CI. | `DESIGN CORRECTION DOCUMENTED — NOT IMPLEMENTED — NOT INDEPENDENTLY VALIDATED` |
+| **V3-CHAL-03** | **HIGH** | (1) `rpc_deactivate_department`/`rpc_reparent_department` subtree/member pre-read race; (2) §2.7 Step 4 locked all L3 roles `FOR UPDATE` contradicting §5.2 `FOR SHARE` and omitted `SYSTEM` roles (`organization_id IS NULL`); (3) delegator locking SQL omitted. | `DESIGN_V3.md` §2.7 Steps 4–5, §5.1–§5.3 | Symmetric dept locking + post-L2/L4 subtree & member drift check (`40001`); reconciled L3 (`FOR SHARE` on auth roles incl. legacy `SYSTEM`, `FOR UPDATE` on target role only in single ascending UUID order); aligned 17-op lock matrix (`DESIGN_V4.md` §4, §6.4–§6.5). | `V4-G03` (`V4-DEP-T01`, `V4-DEP-T02`, `V4-LOCK-T01`, `V4-LOCK-T02`) | Multi-connection PG15+ CI required to empirically prove zero `40P01` deadlocks. | `DESIGN CORRECTION DOCUMENTED — NOT IMPLEMENTED — NOT INDEPENDENTLY VALIDATED` |
+| **V3-CHAL-04** | **HIGH** | §2.4 claimed `service_role` has `SELECT` only on `audit_logs`, but §2.7 left `20261119000011:342` `GRANT ALL` intact; revoking `INSERT` breaks `audit-logs.service.ts:150-172` which silently swallows errors in `catch {}`. | `20261119000011:342`; `audit-logs.service.ts:150-172`; `DESIGN_V3.md` §2.4, §2.7 | Published `rpc_record_application_audit_event()` (`SECURITY DEFINER`), scheduled `audit-logs.service.ts` migration in Stage A2, scheduled `REVOKE INSERT ON audit_logs FROM service_role` in Unit 2 final lockdown, prohibited empty `catch {}` (`DESIGN_V4.md` §5). | `V4-G04` (`V4-AUD-T01`, `V4-AUD-T02`) | Sequencing must strictly deploy `rpc_record_application_audit_event` + Stage A2 before revoking `service_role` `INSERT`. | `DESIGN CORRECTION DOCUMENTED — NOT IMPLEMENTED — NOT INDEPENDENTLY VALIDATED` |
+| **V3-CHAL-05** | **HIGH** | Complete SQL bodies for `get_user_effective_permissions()` `v3.0`, `v3.1`, `v3.2` and `rpc_assign_user_role` were omitted from V3. | `DESIGN_V3.md` §2.7, §3.1, §4.2; `DEPENDENCY_GRAPH_V3.md` §3 | Published all 4 complete, schema-verified SQL bodies (`v3.0`, `v3.1`, `v3.2`, `rpc_assign_user_role` with separated `PO-DEC-05` Option A/B conditional block) + corrected `rpc_update_role_permissions` (`DESIGN_V4.md` §6). | `V4-G05` | `rpc_assign_user_role` admin-role branch remains conditional pending `PO-DEC-05`. | `DESIGN CORRECTION DOCUMENTED — NOT IMPLEMENTED — NOT INDEPENDENTLY VALIDATED` |
+| **V3-CHAL-06** | **MEDIUM** | `encryption.service.ts:59` ignores `keyVersion`; `parts.length !== 3` breaks on colons; `organization.service.ts:1141-1149` writes plaintext back; Migration #31 labels plaintext as `'v1'`. | `encryption.service.ts:20,59-81`; `organization.service.ts:1141-1149`; `20261123130000:354-355` | Defined unambiguous `ppenc$<ver>$aes-256-gcm$...` envelope, versioned key registry, `'plaintext-legacy'` tagging + `CHECK` constraint, fail-closed production key check, prohibition of plaintext write-back, and idempotent re-encryption job (`DESIGN_V4.md` §7). | `V4-G06` (`V4-ENC-T01`–`T04`) | Existing `organizations.statutory_ids` historical column requires future deprecation/scrubbing plan. | `DESIGN CORRECTION DOCUMENTED — NOT IMPLEMENTED — NOT INDEPENDENTLY VALIDATED` |
+
+---
+
+## 2. HISTORICAL TRACEABILITY SUMMARY (V2 & V3 FINDINGS PRESERVED)
+
+| Historical Group | Findings Covered | V4 Disposition | Status |
+| :--- | :--- | :--- | :---: |
+| **First Challenge (`CHAL-01`–`10`)** | Audit ENUM, Explicit DENY, SuperAdmin RLS, Locking, Phase 1 deps, 64 routes, 39 funcs `search_path`, Delegation invalidation, Doc consistency, Gate D | Fully inherited and hardened via V3 + V4 (`V3-CHAL-01`–`06` fixes); `CHAL-05`/`06`/`10` retain external PO/Gate D blockers. | `DESIGN CORRECTION DOCUMENTED` (`CHAL-05/06/10` **`BLOCKED`**) |
+| **Second Challenge (`V2-CHAL-01`–`07`)** | Audit GUC, `F-02` `42P01`/lockout, `.View` & delegator DENY, Actor/delegator locking, Fan-out overflow, Controller bypasses, Gate D/PO | All 6 technical findings (`V2-CHAL-01`–`06`) now backed by complete schema-verified SQL & symmetric concurrency protocols in V4; `V2-CHAL-07` remains **`BLOCKED`**. | `DESIGN CORRECTION DOCUMENTED` (`V2-CHAL-07` **`BLOCKED`**) |
+| **V3 Repo Findings (`V3-AUD-01`–`03`, `V3-DNY-01`–`03`, `V3-APP-01`–`07`)** | 13 repository bypasses discovered in V3 (audit GUC/join/INSERT, `use-permission` synthesis, `repository.ts`, 11 backend files, 4 fail-open UI props) | Preserved in full; `V3-AUD-03` extended to `service_role` via `V3-CHAL-04`. | `DESIGN CORRECTION DOCUMENTED — NOT IMPLEMENTED — NOT INDEPENDENTLY VALIDATED` |
+
+---
+*End of V4 Security Defect Traceability Matrix (`4.0.0-SECURITY-DEFECT-TRACEABILITY`). Strictly Documentation-Only.*

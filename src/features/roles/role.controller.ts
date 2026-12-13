@@ -6,7 +6,7 @@
 import { Request, Response } from 'express';
 import { z } from 'zod';
 import { roleService } from './role.service.js';
-import { createRoleSchema, updateRoleSchema, roleQuerySchema } from './role.schema.js';
+import { createRoleSchema, updateRoleSchema, roleQuerySchema, type RoleQueryInput } from './role.schema.js';
 import { auditLogsService, extractTrustedActor } from '../audit-logs/audit-logs.service.js';
 
 const AssignRolePermissionsSchema = z.object({
@@ -30,8 +30,19 @@ export class RoleController {
 
       let { organizationId, roleType } = parsed.data;
       if (!user.isSuperAdmin) {
-        // Tenants can only create private CUSTOM roles
-        organizationId = user.tenantId as string;
+        // Organization administrators cannot create SYSTEM roles
+        if (parsed.data.roleType === 'SYSTEM') {
+          res.status(403).json({
+            success: false,
+            error: 'Organization administrators cannot create SYSTEM roles',
+            code: 'SYSTEM_ROLE_CREATION_FORBIDDEN',
+          });
+          return;
+        }
+        // Automatically associate new CUSTOM roles with the authenticated user's authorized organization.
+        // Prevents modification of the organization scope through API payload manipulation.
+        const effectiveOrgId = (user.organizationId || user.tenantId) as string;
+        organizationId = effectiveOrgId;
         roleType = 'CUSTOM';
       }
 
@@ -45,23 +56,32 @@ export class RoleController {
         isMutable: parsed.data.isMutable,
       });
 
+      const isSuper = Boolean(user.isSuperAdmin);
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: role.organizationId || user.tenantId || '00000000-0000-0000-0000-000000000000',
-          actor: trustedActor,
-          module: 'RBAC',
-          entityType: 'roles',
-          entityId: role.id,
-          action: 'CREATE',
-          oldValues: null,
-          newValues: { ...role },
-        })
-        .catch(() => {});
+      const auditOrgId = role.organizationId ?? (isSuper ? null : (user.organizationId || user.tenantId || null));
+      if (!auditOrgId && !isSuper) {
+        res.status(400).json({ success: false, error: 'Organization context required for role creation audit', code: 'ORGANIZATION_CONTEXT_REQUIRED' });
+        return;
+      }
+      await auditLogsService.recordAuditLog({
+        organizationId: auditOrgId,
+        actor: trustedActor,
+        module: 'RBAC',
+        entityType: 'roles',
+        entityId: role.id,
+        action: 'CREATE',
+        oldValues: null,
+        newValues: { ...role },
+      });
 
       res.status(201).json({ success: true, message: 'Role created successfully', role, data: roleService.mapRoleToItem(role) });
     } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : error.message,
+        code: error?.code,
+      });
     }
   }
 
@@ -72,11 +92,25 @@ export class RoleController {
   public async getRoles(req: Request, res: Response): Promise<void> {
     try {
       const user = req.user!;
-      const tenantId = user.tenantId as string;
+      const tenantId = (user.organizationId || user.tenantId) as string;
       const parsed = roleQuerySchema.safeParse(req.query);
-      const filters = parsed.success ? parsed.data : {};
+      const filters: Partial<RoleQueryInput> = parsed.success ? parsed.data : {};
+
+      if (!user.isSuperAdmin) {
+        // Reject attempts to read or filter roles of another organization
+        if (filters.organizationId && filters.organizationId !== 'All' && filters.organizationId !== tenantId) {
+          res.status(403).json({
+            success: false,
+            error: 'Forbidden: Cannot access roles of another organization',
+            code: 'ORGANIZATION_ACCESS_DENIED',
+          });
+          return;
+        }
+      }
+
       const result = roleService.listRoles({
         ...filters,
+        organizationId: user.isSuperAdmin ? filters.organizationId : tenantId,
         scopeOrganizationId: user.isSuperAdmin ? undefined : tenantId,
         isSuperAdmin: user.isSuperAdmin,
       });
@@ -90,8 +124,12 @@ export class RoleController {
 
       res.status(200).json({
         success: true,
-        tenantId,
-        roles: roleService.getRolesByOrganization(tenantId),
+        tenantId: user.isSuperAdmin ? (filters.organizationId || null) : tenantId,
+        roles: user.isSuperAdmin
+          ? (filters.organizationId && filters.organizationId !== 'All'
+              ? roleService.getRolesByOrganization(filters.organizationId)
+              : roleService.getAllRoles())
+          : roleService.getRolesByOrganization(tenantId),
         data: pagedItems,
         meta: {
           total: result.total,
@@ -124,7 +162,7 @@ export class RoleController {
         res.status(404).json({ success: false, error: `Role ${id} not found`, code: 'ROLE_NOT_FOUND' });
         return;
       }
-      res.status(200).json({ success: true, role, data: roleService.mapRoleToItem(role) });
+      res.status(200).json({ success: true, role, data: roleService.mapRoleToItem(role, Boolean(user?.isSuperAdmin)) });
     } catch (error: any) {
       res.status(400).json({ success: false, error: error.message });
     }
@@ -176,23 +214,30 @@ export class RoleController {
       const updated = roleService.updateRole(id, parsed.data, isSuper, activeOrgId)!;
 
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: updated.organizationId || activeOrgId || '00000000-0000-0000-0000-000000000000',
-          actor: trustedActor,
-          module: 'RBAC',
-          entityType: 'roles',
-          entityId: id,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { ...updated },
-        })
-        .catch(() => {});
+      const auditOrgId = updated.organizationId ?? (isSuper ? null : (activeOrgId || null));
+      if (!auditOrgId && !isSuper) {
+        res.status(400).json({ success: false, error: 'Organization context required for role update audit', code: 'ORGANIZATION_CONTEXT_REQUIRED' });
+        return;
+      }
+      await auditLogsService.recordAuditLog({
+        organizationId: auditOrgId,
+        actor: trustedActor,
+        module: 'RBAC',
+        entityType: 'roles',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: null,
+        newValues: { ...updated },
+      });
 
       res.status(200).json({ success: true, role: updated, data: roleService.mapRoleToItem(updated) });
     } catch (error: any) {
-      const statusCode = error.statusCode || 400;
-      res.status(statusCode).json({ success: false, error: error.message, code: error.code });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : error.message,
+        code: error?.code,
+      });
     }
   }
 
@@ -236,23 +281,30 @@ export class RoleController {
       roleService.deleteRole(id, isSuper, activeOrgId);
 
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: existing.organizationId || activeOrgId || '00000000-0000-0000-0000-000000000000',
-          actor: trustedActor,
-          module: 'RBAC',
-          entityType: 'roles',
-          entityId: id,
-          action: 'DELETE',
-          oldValues: { ...existing },
-          newValues: null,
-        })
-        .catch(() => {});
+      const auditOrgId = existing.organizationId ?? (isSuper ? null : (activeOrgId || null));
+      if (!auditOrgId && !isSuper) {
+        res.status(400).json({ success: false, error: 'Organization context required for role deletion audit', code: 'ORGANIZATION_CONTEXT_REQUIRED' });
+        return;
+      }
+      await auditLogsService.recordAuditLog({
+        organizationId: auditOrgId,
+        actor: trustedActor,
+        module: 'RBAC',
+        entityType: 'roles',
+        entityId: id,
+        action: 'DELETE',
+        oldValues: { ...existing },
+        newValues: null,
+      });
 
       res.status(200).json({ success: true, message: 'Role deleted successfully' });
     } catch (error: any) {
-      const statusCode = error.statusCode || 400;
-      res.status(statusCode).json({ success: false, error: error.message, code: error.code });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : error.message,
+        code: error?.code,
+      });
     }
   }
 
@@ -277,18 +329,21 @@ export class RoleController {
 
       const trustedActor = extractTrustedActor(req);
       const targetRole = roleService.getRoleById(id);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: targetRole?.organizationId || actor.organizationId || '00000000-0000-0000-0000-000000000000',
-          actor: trustedActor,
-          module: 'RBAC',
-          entityType: 'role_permissions',
-          entityId: id,
-          action: 'UPDATE',
-          oldValues: null,
-          newValues: { roleId: id, permissions: assigned },
-        })
-        .catch(() => {});
+      const auditOrgId = targetRole?.organizationId ?? (isSuper ? null : (actor.organizationId || null));
+      if (!auditOrgId && !isSuper) {
+        res.status(400).json({ success: false, error: 'Organization context required for role permissions audit', code: 'ORGANIZATION_CONTEXT_REQUIRED' });
+        return;
+      }
+      await auditLogsService.recordAuditLog({
+        organizationId: auditOrgId,
+        actor: trustedActor,
+        module: 'RBAC',
+        entityType: 'role_permissions',
+        entityId: id,
+        action: 'UPDATE',
+        oldValues: null,
+        newValues: { roleId: id, permissions: assigned },
+      });
 
       res.status(200).json({
         success: true,
@@ -297,8 +352,12 @@ export class RoleController {
         permissions: assigned,
       });
     } catch (error: any) {
-      const statusCode = error.statusCode || 400;
-      res.status(statusCode).json({ success: false, error: error.message, code: error.code });
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 400;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : error.message,
+        code: error?.code,
+      });
     }
   }
 

@@ -183,6 +183,26 @@ export async function updateOrganizationSettings(
 }
 
 /**
+ * Suspend an organization by ID (SuperAdmin only)
+ */
+export async function suspendOrganization(id: string): Promise<Organization> {
+  if (!id) throw new Error('Organization ID is required');
+  return apiRequest<Organization>(`${BASE_URL}/${encodeURIComponent(id)}/suspend`, {
+    method: 'POST',
+  });
+}
+
+/**
+ * Reactivate a suspended organization by ID (SuperAdmin only)
+ */
+export async function reactivateOrganization(id: string): Promise<Organization> {
+  if (!id) throw new Error('Organization ID is required');
+  return apiRequest<Organization>(`${BASE_URL}/${encodeURIComponent(id)}/reactivate`, {
+    method: 'POST',
+  });
+}
+
+/**
  * Delete an organization by ID
  */
 export async function deleteOrganization(

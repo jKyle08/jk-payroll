@@ -5,8 +5,9 @@
 // ==============================================================================
 
 import React, { useEffect, useRef, useId } from 'react';
+import { createPortal } from 'react-dom';
 import { X } from 'lucide-react';
-import { registerModal } from './modal-inert.js';
+import { isTopModal, registerModal } from './modal-inert.js';
 
 export type ModalSize = 'sm' | 'md' | 'lg' | 'xl' | 'full';
 
@@ -77,8 +78,12 @@ export const Modal: React.FC<ModalProps> = ({
       }
     }, 50);
 
-    // 4. Keyboard navigation & focus trap
+    // 4. Keyboard navigation & focus trap (strictly topmost modal only)
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (!isTopModal(modalId)) {
+        return;
+      }
+
       if (e.key === 'Escape') {
         e.preventDefault();
         onClose();
@@ -129,7 +134,7 @@ export const Modal: React.FC<ModalProps> = ({
 
   if (!isOpen) return null;
 
-  return (
+  const modalContent = (
     <div
       role="dialog"
       aria-modal="true"
@@ -201,4 +206,12 @@ export const Modal: React.FC<ModalProps> = ({
       </div>
     </div>
   );
+
+  // Portal outside #root in browser environments so modal-inert.ts isolates
+  // background application content without marking the active modal inert.
+  if (typeof document !== 'undefined' && document.body) {
+    return createPortal(modalContent, document.body);
+  }
+
+  return modalContent;
 };

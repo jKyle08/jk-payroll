@@ -15,6 +15,23 @@ const activeModalStack: ActiveModal[] = [];
 let isolatedBackgroundElements: HTMLElement[] = [];
 
 /**
+ * Returns true if `id` is currently the topmost active modal on the stack.
+ * Used by Modal and ConfirmDialog so Escape and Tab focus trapping only act
+ * on the active foreground layer in stacked modal flows.
+ */
+export function isTopModal(id: string): boolean {
+  if (activeModalStack.length === 0) return false;
+  return activeModalStack[activeModalStack.length - 1].id === id;
+}
+
+/**
+ * Returns the current count of registered modals on the stack.
+ */
+export function getActiveModalStackSize(): number {
+  return activeModalStack.length;
+}
+
+/**
  * Isolates background application content when the first modal opens.
  * When nested modals open, inerts the parent modal until the child closes.
  */
@@ -50,6 +67,12 @@ export function registerModal(
     }
   }
 
+  // Ensure the newly active topmost modal itself never retains stale inert/aria-hidden
+  if (dialogElement) {
+    dialogElement.removeAttribute('inert');
+    dialogElement.removeAttribute('aria-hidden');
+  }
+
   activeModalStack.push({ id, dialogElement, triggerElement });
 
   // Return unregister cleanup function
@@ -68,6 +91,12 @@ export function unregisterModal(id: string): void {
   if (index === -1) return;
 
   const [removed] = activeModalStack.splice(index, 1);
+
+  // Clear any inert/aria-hidden left on the unregistering modal element itself
+  if (removed.dialogElement) {
+    removed.dialogElement.removeAttribute('inert');
+    removed.dialogElement.removeAttribute('aria-hidden');
+  }
 
   if (activeModalStack.length > 0) {
     // Restore the current top modal on the stack

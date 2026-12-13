@@ -21,13 +21,24 @@ import { fetchOrganizations } from '../../../features/organizations/services/cli
 import { Organization } from '../../../features/organizations/types.js';
 import { Button, Badge, StatusIndicator, Input } from '../ui/index.js';
 
+export interface AuthorizedMembershipOption {
+  id: string;
+  name: string;
+  code: string;
+  isOwner?: boolean;
+  departmentId?: string | null;
+}
+
 export interface OrganizationSwitcherModalProps {
   isOpen: boolean;
   onClose: () => void;
   currentOrgId: string;
-  onSelectOrg: (org: Organization) => void;
+  onSelectOrg: (org: Organization) => void | Promise<boolean | void>;
   onResetOrg?: () => void;
   isSwapped?: boolean;
+  isSwitching?: boolean;
+  isSuperAdmin?: boolean;
+  authorizedOrganizations?: AuthorizedMembershipOption[];
 }
 
 // Fallback seed organizations for isolated test environments or SSR
@@ -176,14 +187,50 @@ export const OrganizationSwitcherModal: React.FC<OrganizationSwitcherModalProps>
   onSelectOrg,
   onResetOrg,
   isSwapped = false,
+  isSwitching = false,
+  isSuperAdmin = true,
+  authorizedOrganizations,
 }) => {
-  const [organizations, setOrganizations] = useState<Organization[]>(FALLBACK_ORGANIZATIONS);
+  const [organizations, setOrganizations] = useState<Organization[]>(
+    isSuperAdmin ? FALLBACK_ORGANIZATIONS : []
+  );
   const [searchQuery, setSearchQuery] = useState('');
   const [loading, setLoading] = useState(false);
+  const [switchingOrgId, setSwitchingOrgId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
     if (!isOpen) return;
+
+    // P5.6A.4: For non-SuperAdmin users, display ONLY organizations returned by the
+    // authenticated user's authorized membership lookup (never hardcoded fallback orgs).
+    if (!isSuperAdmin) {
+      const mapped: Organization[] = (authorizedOrganizations || []).map((opt) => ({
+        id: opt.id,
+        code: opt.code || 'ORG',
+        slug: (opt.code || opt.name || opt.id).toLowerCase().replace(/[^a-z0-9]+/g, '-'),
+        name: opt.name,
+        industry: opt.isOwner ? 'Organization Owner' : 'Authorized Member',
+        sector: 'Private',
+        tier: 'Standard',
+        status: 'Active',
+        startDate: '',
+        currency: 'PHP',
+        timezone: 'Asia/Manila',
+        countryCode: 'PH',
+        defaultPayFrequency: 'Semi-Monthly',
+        supportedWorkModes: ['OnSite'],
+        statutoryIds: {},
+        modules: [],
+        settings: FALLBACK_ORGANIZATIONS[0].settings,
+        createdAt: '',
+        updatedAt: '',
+      }));
+      setOrganizations(mapped);
+      setLoading(false);
+      setError(null);
+      return;
+    }
 
     let isMounted = true;
     const loadOrganizations = async () => {
@@ -196,7 +243,7 @@ export const OrganizationSwitcherModal: React.FC<OrganizationSwitcherModalProps>
         }
       } catch (err: any) {
         console.warn('Failed to fetch remote organizations, using fallback list:', err?.message);
-        // Fallback list is already in state
+        // Fallback list is already in state for SuperAdmin isolated test environments
       } finally {
         if (isMounted) setLoading(false);
       }
@@ -206,18 +253,33 @@ export const OrganizationSwitcherModal: React.FC<OrganizationSwitcherModalProps>
     return () => {
       isMounted = false;
     };
-  }, [isOpen]);
+  }, [isOpen, isSuperAdmin, authorizedOrganizations]);
 
-  // Handle keyboard ESC to close
+  const isBusy = Boolean(isSwitching || switchingOrgId !== null);
+
+  const handleSelectOrganization = async (org: Organization) => {
+    if (isBusy || org.id === currentOrgId) return;
+    setSwitchingOrgId(org.id);
+    try {
+      const outcome = await onSelectOrg(org);
+      if (outcome !== false) {
+        onClose();
+      }
+    } finally {
+      setSwitchingOrgId(null);
+    }
+  };
+
+  // Handle keyboard ESC to close (blocked while switch is in flight)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && isOpen) {
+      if (e.key === 'Escape' && isOpen && !isBusy) {
         onClose();
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [isOpen, onClose]);
+  }, [isOpen, isBusy, onClose]);
 
   // Filter organizations by search term (name, code, slug, sector, tier)
   const filteredOrgs = useMemo(() => {
@@ -251,10 +313,17 @@ export const OrganizationSwitcherModal: React.FC<OrganizationSwitcherModalProps>
         <div className="p-5 border-b border-slate-100 dark:border-white/10 bg-[#FBFBFC] dark:bg-[#141924] flex items-start justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <Badge variant="warning" size="sm">
-                <ShieldAlert className="w-3 h-3 mr-1 text-amber-500" />
-                Super Admin Impersonation
-              </Badge>
+              {isSuperAdmin ? (
+                <Badge variant="warning" size="sm">
+                  <ShieldAlert className="w-3 h-3 mr-1 text-amber-500" />
+                  Super Admin Impersonation
+                </Badge>
+              ) : (
+                <Badge variant="neutral" size="sm">
+                  <Building2 className="w-3 h-3 mr-1 text-slate-500 dark:text-[#94A3B8]" />
+                  Authorized Organizations
+                </Badge>
+              )}
               {isSwapped && (
                 <Badge variant="neutral" size="sm">
                   <Sparkles className="w-3 h-3 mr-1 text-slate-500 dark:text-[#94A3B8]" />
@@ -331,15 +400,16 @@ export const OrganizationSwitcherModal: React.FC<OrganizationSwitcherModalProps>
                 <div
                   key={org.id}
                   onClick={() => {
-                    if (!isActive) {
-                      onSelectOrg(org);
-                      onClose();
+                    if (!isActive && !isBusy) {
+                      void handleSelectOrganization(org);
                     }
                   }}
                   className={`p-3.5 rounded-xl border transition-all select-none flex items-center justify-between gap-3 ${
                     isActive
                       ? 'border-emerald-500/40 bg-emerald-50/40 dark:bg-emerald-950/25 cursor-default'
-                      : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#141924] hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-[#202637] cursor-pointer shadow-xs'
+                      : isBusy
+                        ? 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#141924] opacity-70 cursor-not-allowed'
+                        : 'border-slate-200 dark:border-white/10 bg-white dark:bg-[#141924] hover:border-slate-300 dark:hover:border-white/20 hover:bg-slate-50 dark:hover:bg-[#202637] cursor-pointer shadow-xs'
                   }`}
                 >
                   <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -397,14 +467,15 @@ export const OrganizationSwitcherModal: React.FC<OrganizationSwitcherModalProps>
                         type="button"
                         variant="secondary"
                         size="sm"
+                        disabled={isBusy}
+                        isLoading={switchingOrgId === org.id}
                         onClick={(e) => {
                           e.stopPropagation();
-                          onSelectOrg(org);
-                          onClose();
+                          void handleSelectOrganization(org);
                         }}
                       >
-                        Switch
-                        <ArrowRight className="w-3 h-3 ml-1" />
+                        {switchingOrgId === org.id ? 'Switching...' : 'Switch'}
+                        {switchingOrgId !== org.id && <ArrowRight className="w-3 h-3 ml-1" />}
                       </Button>
                     )}
                   </div>

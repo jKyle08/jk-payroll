@@ -7,6 +7,8 @@ import {
   UserRoleItem,
   CreateUserRoleInput,
   UpdateUserRoleInput,
+  PromoteOrganizationAdminInput,
+  PromoteOrganizationAdminResult,
 } from '../types.js';
 import { authFetch } from '../../../client/lib/auth-session.js';
 
@@ -102,4 +104,26 @@ export async function deleteUserRole(id: string): Promise<void> {
     const errorData = await res.json().catch(() => ({}));
     throw new Error(errorData.error || `HTTP ${res.status}: Failed to delete user role`);
   }
+}
+
+export async function promoteOrganizationAdmin(
+  input: PromoteOrganizationAdminInput
+): Promise<PromoteOrganizationAdminResult> {
+  const res = await authFetch('/api/user-roles/promote-org-admin', {
+    method: 'POST',
+    body: JSON.stringify(input),
+  });
+
+  if (!res.ok) {
+    const errorData = await res.json().catch(() => ({}));
+    const err = new Error(
+      errorData.error || `HTTP ${res.status}: Failed to promote member to Organization Admin`
+    ) as Error & { status?: number; code?: string };
+    err.status = res.status;
+    err.code = errorData.code;
+    throw err;
+  }
+
+  const json = await res.json();
+  return json.data;
 }

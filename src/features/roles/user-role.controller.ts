@@ -10,8 +10,13 @@ import {
   createUserRoleSchema,
   updateUserRoleSchema,
   userRoleQuerySchema,
+  promoteOrgAdminSchema,
 } from './role.schema.js';
-import { auditLogsService, extractTrustedActor } from '../audit-logs/audit-logs.service.js';
+import {
+  auditLogsService,
+  extractTrustedActor,
+  extractTrustedIp,
+} from '../audit-logs/audit-logs.service.js';
 
 export class UserRoleController {
   /**
@@ -22,14 +27,25 @@ export class UserRoleController {
     try {
       const parsed = userRoleQuerySchema.safeParse(req.query);
       const filters = parsed.success ? parsed.data : undefined;
-      const actor = req.user
-        ? {
-            isSuperAdmin: Boolean(req.user.isSuperAdmin),
-            tenantId: req.user.tenantId,
-            userId: req.user.userId,
-          }
-        : undefined;
-      const result = roleService.listUserRoles(filters, actor);
+      const user = req.user!;
+      const isSuper = Boolean(user.isSuperAdmin);
+      const tenantId = (user.organizationId || user.tenantId) as string;
+
+      if (!isSuper && filters?.tenantId && filters.tenantId !== 'All' && filters.tenantId !== tenantId) {
+        res.status(403).json({
+          success: false,
+          error: 'Forbidden: Cannot access user roles of another organization',
+          code: 'ORGANIZATION_ACCESS_DENIED',
+        });
+        return;
+      }
+
+      const actor = {
+        isSuperAdmin: isSuper,
+        tenantId,
+        userId: user.userId,
+      };
+      const result = await roleService.listUserRolesResolved(filters, actor);
 
       const hasPagination = req.query.page !== undefined || req.query.limit !== undefined;
       const page = Math.max(1, parseInt(String(req.query.page || '1'), 10) || 1);
@@ -63,16 +79,17 @@ export class UserRoleController {
   public async getUserRole(req: Request, res: Response): Promise<void> {
     try {
       const id = String(req.params.id);
-      const actor = req.user
-        ? {
-            isSuperAdmin: Boolean(req.user.isSuperAdmin),
-            tenantId: req.user.tenantId,
-            userId: req.user.userId,
-          }
-        : undefined;
+      const user = req.user!;
+      const isSuper = Boolean(user.isSuperAdmin);
+      const tenantId = (user.organizationId || user.tenantId) as string;
+      const actor = {
+        isSuperAdmin: isSuper,
+        tenantId,
+        userId: user.userId,
+      };
       const item = roleService.getUserRoleById(id, actor);
       if (!item) {
-        res.status(404).json({ success: false, error: `User role assignment with ID '${id}' not found` });
+        res.status(404).json({ success: false, error: `User role assignment with ID '${id}' not found`, code: 'USER_ROLE_NOT_FOUND' });
         return;
       }
       res.status(200).json({ success: true, data: item });
@@ -93,29 +110,43 @@ export class UserRoleController {
         return;
       }
 
-      const actor = req.user
-        ? {
-            isSuperAdmin: Boolean(req.user.isSuperAdmin),
-            tenantId: req.user.tenantId,
-          userId: req.user.userId,
-          }
-        : undefined;
+      const user = req.user!;
+      const isSuper = Boolean(user.isSuperAdmin);
+      const tenantId = (user.organizationId || user.tenantId) as string;
+
+      if (!isSuper && parsed.data.tenantId && parsed.data.tenantId !== tenantId) {
+        res.status(403).json({
+          success: false,
+          error: 'Forbidden: Organization administrators cannot assign roles outside their organization',
+          code: 'ORGANIZATION_ACCESS_DENIED',
+        });
+        return;
+      }
+
+      const actor = {
+        isSuperAdmin: isSuper,
+        tenantId,
+        userId: user.userId,
+      };
 
       const created = roleService.createUserRole(parsed.data, actor);
 
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: created.tenantId || actor?.tenantId || '00000000-0000-0000-0000-000000000000',
-          actor: trustedActor,
-          module: 'USER_ROLES',
-          entityType: 'user_roles',
-          entityId: created.id,
-          action: 'CREATE',
-          oldValues: null,
-          newValues: { ...created },
-        })
-        .catch(() => {});
+      const auditOrgId = created.tenantId || actor.tenantId || (isSuper ? null : null);
+      if (!auditOrgId && !isSuper) {
+        res.status(400).json({ success: false, error: 'Organization context required for user role audit', code: 'ORGANIZATION_CONTEXT_REQUIRED' });
+        return;
+      }
+      await auditLogsService.recordAuditLog({
+        organizationId: auditOrgId,
+        actor: trustedActor,
+        module: 'USER_ROLES',
+        entityType: 'user_roles',
+        entityId: created.id,
+        action: 'CREATE',
+        oldValues: null,
+        newValues: { ...created },
+      });
 
       res.status(201).json({
         success: true,
@@ -123,7 +154,12 @@ export class UserRoleController {
         data: created,
       });
     } catch (error: any) {
-      res.status(400).json({ success: false, error: error.message || 'Failed to assign user role' });
+      const statusCode = error.statusCode || (error.code === '23505' ? 409 : 400);
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to assign user role'),
+        code: error.code || (statusCode === 409 ? 'DUPLICATE_ROLE_ASSIGNMENT' : 'ASSIGNMENT_ERROR'),
+      });
     }
   }
 
@@ -140,17 +176,19 @@ export class UserRoleController {
         return;
       }
 
-      const actor = req.user
-        ? {
-            isSuperAdmin: Boolean(req.user.isSuperAdmin),
-            tenantId: req.user.tenantId,
-          userId: req.user.userId,
-          }
-        : undefined;
+      const user = req.user!;
+      const isSuper = Boolean(user.isSuperAdmin);
+      const tenantId = (user.organizationId || user.tenantId) as string;
+
+      const actor = {
+        isSuperAdmin: isSuper,
+        tenantId,
+        userId: user.userId,
+      };
 
       const updated = roleService.updateUserRole(id, parsed.data, actor);
       if (!updated) {
-        res.status(404).json({ success: false, error: `User role assignment with ID '${id}' not found` });
+        res.status(404).json({ success: false, error: `User role assignment with ID '${id}' not found`, code: 'USER_ROLE_NOT_FOUND' });
         return;
       }
 
@@ -161,10 +199,11 @@ export class UserRoleController {
       });
     } catch (error: any) {
       if (error.message?.includes('Access denied')) {
-        res.status(404).json({ success: false, error: `User role assignment with ID '${req.params.id}' not found` });
+        res.status(404).json({ success: false, error: `User role assignment with ID '${req.params.id}' not found`, code: 'USER_ROLE_NOT_FOUND' });
         return;
       }
-      res.status(400).json({ success: false, error: error.message || 'Failed to update user role' });
+      const statusCode = error.statusCode || 400;
+      res.status(statusCode).json({ success: false, error: error.message || 'Failed to update user role', code: error.code });
     }
   }
 
@@ -175,32 +214,37 @@ export class UserRoleController {
   public async deleteUserRole(req: Request, res: Response): Promise<void> {
     try {
       const id = String(req.params.id);
-      const actor = req.user
-        ? {
-            isSuperAdmin: Boolean(req.user.isSuperAdmin),
-            tenantId: req.user.tenantId,
-          }
-        : undefined;
+      const user = req.user!;
+      const isSuper = Boolean(user.isSuperAdmin);
+      const tenantId = (user.organizationId || user.tenantId) as string;
+
+      const actor = {
+        isSuperAdmin: isSuper,
+        tenantId,
+      };
 
       const success = roleService.deleteUserRole(id, actor);
       if (!success) {
-        res.status(404).json({ success: false, error: `User role assignment with ID '${id}' not found` });
+        res.status(404).json({ success: false, error: `User role assignment with ID '${id}' not found`, code: 'USER_ROLE_NOT_FOUND' });
         return;
       }
 
       const trustedActor = extractTrustedActor(req);
-      auditLogsService
-        .recordAuditLog({
-          organizationId: actor?.tenantId || '00000000-0000-0000-0000-000000000000',
-          actor: trustedActor,
-          module: 'USER_ROLES',
-          entityType: 'user_roles',
-          entityId: id,
-          action: 'DELETE',
-          oldValues: { id },
-          newValues: null,
-        })
-        .catch(() => {});
+      const auditOrgId = actor.tenantId || (isSuper ? null : null);
+      if (!auditOrgId && !isSuper) {
+        res.status(400).json({ success: false, error: 'Organization context required for user role deletion audit', code: 'ORGANIZATION_CONTEXT_REQUIRED' });
+        return;
+      }
+      await auditLogsService.recordAuditLog({
+        organizationId: auditOrgId,
+        actor: trustedActor,
+        module: 'USER_ROLES',
+        entityType: 'user_roles',
+        entityId: id,
+        action: 'DELETE',
+        oldValues: { id },
+        newValues: null,
+      });
 
       res.status(200).json({
         success: true,
@@ -208,10 +252,90 @@ export class UserRoleController {
       });
     } catch (error: any) {
       if (error.message?.includes('Access denied')) {
-        res.status(404).json({ success: false, error: `User role assignment with ID '${req.params.id}' not found` });
+        res.status(404).json({ success: false, error: `User role assignment with ID '${req.params.id}' not found`, code: 'USER_ROLE_NOT_FOUND' });
         return;
       }
-      res.status(500).json({ success: false, error: error.message || 'Failed to delete user role' });
+      const statusCode = error.statusCode || 500;
+      res.status(statusCode).json({
+        success: false,
+        error: statusCode >= 500 ? 'Audit logging failed; operation could not be confirmed' : (error.message || 'Failed to delete user role'),
+        code: error.code,
+      });
+    }
+  }
+
+  /**
+   * POST /api/user-roles/promote-org-admin
+   * Dedicated owner-only workflow to promote an existing active member to ORG_ADMIN
+   * (PO-DEC-05 Option A & PO-DEC-05b).
+   */
+  public async promoteOrganizationAdmin(req: Request, res: Response): Promise<void> {
+    try {
+      const user = req.user;
+      if (!user || !user.userId) {
+        res.status(401).json({
+          success: false,
+          error: 'Unauthorized: Authenticated session required',
+          code: 'UNAUTHORIZED',
+        });
+        return;
+      }
+
+      if (user.isSuperAdmin || user.isOrganizationOwner !== true) {
+        res.status(403).json({
+          success: false,
+          error: 'Forbidden: Only the verified organization owner may promote a member to Organization Admin',
+          code: 'ORGANIZATION_OWNER_REQUIRED',
+        });
+        return;
+      }
+
+      const organizationId = user.organizationId || user.tenantId;
+      if (!organizationId) {
+        res.status(403).json({
+          success: false,
+          error: 'Forbidden: Verified organization context is required',
+          code: 'ORGANIZATION_CONTEXT_REQUIRED',
+        });
+        return;
+      }
+
+      const parsed = promoteOrgAdminSchema.safeParse(req.body);
+      if (!parsed.success) {
+        res.status(400).json({
+          success: false,
+          error: 'Invalid promotion request payload',
+          code: 'VALIDATION_ERROR',
+        });
+        return;
+      }
+
+      const result = await roleService.promoteOrganizationAdmin({
+        organizationId,
+        actorId: user.userId,
+        targetUserId: parsed.data.targetUserId,
+        roleId: parsed.data.roleId,
+        clientIp: extractTrustedIp(req),
+      });
+
+      res.status(200).json({
+        success: true,
+        message: result.changed
+          ? 'Member promoted to Organization Admin successfully'
+          : 'Member already holds the Organization Admin role',
+        data: result,
+      });
+    } catch (error: any) {
+      const statusCode = typeof error?.statusCode === 'number' ? error.statusCode : 500;
+      const safeError =
+        statusCode >= 500
+          ? 'Unable to complete Organization Admin promotion'
+          : error?.message || 'Promotion request rejected';
+      res.status(statusCode).json({
+        success: false,
+        error: safeError,
+        code: error?.code || (statusCode >= 500 ? 'PROMOTION_FAILED' : 'PROMOTION_REJECTED'),
+      });
     }
   }
 }

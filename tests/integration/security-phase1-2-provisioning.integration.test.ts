@@ -55,11 +55,21 @@ describe('Phase 1.2 provisioning SQL (PGlite embedded engine)', () => {
       VALUES ('${SUPER}',NULL,NULL,'Super','super@example.invalid',true,true),
              ('${OWNER}','${ORG}','${DEPT}','Owner','owner@example.invalid',false,true),
              ('${ORDINARY}','${ORG}','${DEPT}','Ordinary','ordinary@example.invalid',false,true);
+      BEGIN;
+      INSERT INTO private.rpc_onboarding_owner_claims (
+        txid, organization_id, owner_user_id, target_role_id, invitation_id, rpc_name
+      ) VALUES (
+        pg_catalog.pg_current_xact_id(), '${ORG}', '${OWNER}', '${TENANT_ADMIN_ROLE}',
+        '76000000-0000-0000-0000-000000000001', 'provision_organization_from_onboarding_invitation'
+      );
       INSERT INTO public.organization_members(organization_id,user_id,role_id,department_id,is_owner,is_active)
       VALUES ('${ORG}','${OWNER}','${TENANT_ADMIN_ROLE}','${DEPT}',true,true),
              ('${ORG}','${ORDINARY}','${CUSTOM_ROLE}','${DEPT}',false,true);
       INSERT INTO public.user_roles(organization_id,user_id,role_id)
       VALUES ('${ORG}','${OWNER}','${TENANT_ADMIN_ROLE}'),('${ORG}','${ORDINARY}','${CUSTOM_ROLE}');
+      DELETE FROM private.rpc_onboarding_owner_claims
+      WHERE txid = pg_catalog.pg_current_xact_id() AND organization_id = '${ORG}' AND owner_user_id = '${OWNER}';
+      COMMIT;
     `);
   });
 

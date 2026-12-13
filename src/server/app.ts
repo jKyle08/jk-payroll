@@ -8,7 +8,7 @@ import cors from 'cors';
 import fs from 'fs';
 import path from 'path';
 import { apiRouter } from './routes/index.js';
-import { ENV } from './config/env.js';
+import { ENV, validateProductionAllowedOrigins } from './config/env.js';
 
 export function createApp(options?: { configureTestRoutes?: (app: express.Application) => void }) {
   const app = express();
@@ -21,27 +21,34 @@ export function createApp(options?: { configureTestRoutes?: (app: express.Applic
     app.set('trust proxy', false);
   }
 
+  // P5.6B-08: Consistent production-mode helper honoring both process.env.NODE_ENV and ENV.NODE_ENV
+  const isProductionRuntime = (): boolean =>
+    process.env.NODE_ENV === 'production' || ENV.NODE_ENV === 'production';
+
   // 2. Production Security Headers
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
     res.setHeader('X-Frame-Options', 'DENY');
     res.setHeader('X-XSS-Protection', '0');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
-    if (process.env.NODE_ENV === 'production' || ENV.NODE_ENV === 'production') {
+    if (isProductionRuntime()) {
       res.setHeader('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
     }
     next();
   });
 
-  // 3. Environment-Driven CORS Configuration
-  const allowedOrigins = (process.env.ALLOWED_ORIGINS ?? '')
-    .split(',')
-    .map((origin) => origin.trim())
-    .filter(Boolean);
-
-  if (process.env.NODE_ENV === 'production' && allowedOrigins.length === 0) {
-    throw new Error('ALLOWED_ORIGINS must be configured in production');
-  }
+  // 3. Environment-Driven CORS Configuration (R2-05: fail-fast in production on missing/invalid/non-HTTPS origins)
+  const isProdMode = isProductionRuntime();
+  const rawAllowedOrigins =
+    process.env.ALLOWED_ORIGINS !== undefined
+      ? process.env.ALLOWED_ORIGINS
+      : ENV.ALLOWED_ORIGINS.join(',');
+  const allowedOrigins = isProdMode
+    ? validateProductionAllowedOrigins(rawAllowedOrigins)
+    : rawAllowedOrigins
+        .split(',')
+        .map((origin) => origin.trim())
+        .filter(Boolean);
 
   const corsOptions: cors.CorsOptions = {
     origin: (origin, callback) => {
@@ -50,7 +57,7 @@ export function createApp(options?: { configureTestRoutes?: (app: express.Applic
         return callback(null, true);
       }
 
-      if (process.env.NODE_ENV !== 'production') {
+      if (!isProductionRuntime()) {
         // Development / Test mode: allow localhost loopback or explicitly configured origins
         if (
           /^http:\/\/localhost(:\d+)?$/.test(origin) ||
@@ -78,6 +85,7 @@ export function createApp(options?: { configureTestRoutes?: (app: express.Applic
       'X-Requested-With',
       'Accept',
       'Origin',
+      'X-CSRF-Token',
       'x-tenant-id',
       'x-organization-id',
     ],
@@ -133,7 +141,7 @@ export function createApp(options?: { configureTestRoutes?: (app: express.Applic
       _next: express.NextFunction
     ) => {
       const status = err.status || err.statusCode || 500;
-      const isProd = process.env.NODE_ENV === 'production';
+      const isProd = isProductionRuntime();
 
       if (err.message && err.message.includes('CORS Error')) {
         res.status(403).json({

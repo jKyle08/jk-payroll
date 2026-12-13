@@ -1,14 +1,33 @@
 -- ==============================================================================
--- JK-PAYROLL / PAYPULSE: DETERMINISTIC CLEAN & SEED SCRIPT
+-- JK-PAYROLL / PAYPULSE: LOCAL-ONLY DETERMINISTIC CLEAN & SEED SCRIPT
 -- Scope: Root Platform Organization, Apex Health Systems, RBAC Catalog,
 --        Departments, Modules, Roles, Entitlements & Login Credentials
--- Target: Supabase SQL Editor / CLI Manual Seeder
--- Credentials:
---   Super Admin (Platform):  superadmin@paypulse.internal / SuperAdmin2026!
---   Super Admin (Canonical): superadmin@jkpayroll.com     / SuperAdmin2026!
---   Sample Org Admin (Apex): admin@apexcorp.com           / ApexAdmin2026!
---   Sample Org Admin (Alt):  admin@apexhealth.com         / ApexAdmin2026!
+-- Target: Local Development PostgreSQL Only
+--
+-- SAFETY NOTICE (P5.6B-06):
+--   - DESTRUCTIVE: Executes TRUNCATE TABLE on core operational tables.
+--   - LOCAL DEVELOPMENT ONLY: NEVER execute against staging, main, or production.
+--   - FAIL-CLOSED GUARD: Requires explicit session settings before execution:
+--       SET app.allow_destructive_local_seed = 'true';
+--       SET app.seed_superadmin_password = '<strong-local-only-password>';
+--       SET app.seed_org_admin_password = '<strong-local-only-password>';
+--   - LIMITATION: PostgreSQL SQL cannot independently inspect hosted Supabase
+--     project metadata; operators must verify target database identity externally.
 -- ==============================================================================
+
+DO $$
+DECLARE
+  allow_seed text := coalesce(current_setting('app.allow_destructive_local_seed', true), '');
+  sa_pass text := coalesce(current_setting('app.seed_superadmin_password', true), '');
+  org_pass text := coalesce(current_setting('app.seed_org_admin_password', true), '');
+BEGIN
+  IF allow_seed <> 'true' THEN
+    RAISE EXCEPTION 'Seed Safety Guard: Destructive local seed blocked. Explicitly set app.allow_destructive_local_seed = ''true'' in a verified local-only session before running supabase/clean_and_seed_superadmin.sql.';
+  END IF;
+  IF length(trim(sa_pass)) < 12 OR length(trim(org_pass)) < 12 THEN
+    RAISE EXCEPTION 'Seed Safety Guard: Provide strong local-only passwords (minimum 12 characters) via app.seed_superadmin_password and app.seed_org_admin_password session settings.';
+  END IF;
+END $$;
 
 -- ------------------------------------------------------------------------------
 -- 0. CLEAN DATABASE (Truncate in relational dependency order)
@@ -227,7 +246,7 @@ ON CONFLICT (code) DO UPDATE SET
 -- ------------------------------------------------------------------------------
 CREATE EXTENSION IF NOT EXISTS pgcrypto WITH SCHEMA extensions;
 
--- 4.1 SuperAdmin (Primary: superadmin@paypulse.internal / SuperAdmin2026!)
+-- 4.1 SuperAdmin (Primary: superadmin@paypulse.internal)
 INSERT INTO auth.users (
     id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -240,7 +259,7 @@ VALUES (
     'authenticated',
     'authenticated',
     'superadmin@paypulse.internal',
-    extensions.crypt('SuperAdmin2026!', extensions.gen_salt('bf')),
+    extensions.crypt(current_setting('app.seed_superadmin_password'), extensions.gen_salt('bf')),
     clock_timestamp(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{"full_name":"Super Administrator"}'::jsonb,
@@ -254,7 +273,7 @@ ON CONFLICT (id) DO UPDATE SET
     raw_user_meta_data = EXCLUDED.raw_user_meta_data,
     updated_at = clock_timestamp();
 
--- 4.2 SuperAdmin (Canonical: superadmin@jkpayroll.com / SuperAdmin2026!)
+-- 4.2 SuperAdmin (Canonical: superadmin@jkpayroll.com)
 INSERT INTO auth.users (
     id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -267,7 +286,7 @@ VALUES (
     'authenticated',
     'authenticated',
     'superadmin@jkpayroll.com',
-    extensions.crypt('SuperAdmin2026!', extensions.gen_salt('bf')),
+    extensions.crypt(current_setting('app.seed_superadmin_password'), extensions.gen_salt('bf')),
     clock_timestamp(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{"full_name":"Super Administrator (JK)"}'::jsonb,
@@ -281,7 +300,7 @@ ON CONFLICT (id) DO UPDATE SET
     raw_user_meta_data = EXCLUDED.raw_user_meta_data,
     updated_at = clock_timestamp();
 
--- 4.3 Sample Org Admin (Primary: admin@apexcorp.com / ApexAdmin2026!)
+-- 4.3 Sample Org Admin (Primary: admin@apexcorp.com)
 INSERT INTO auth.users (
     id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -294,7 +313,7 @@ VALUES (
     'authenticated',
     'authenticated',
     'admin@apexcorp.com',
-    extensions.crypt('ApexAdmin2026!', extensions.gen_salt('bf')),
+    extensions.crypt(current_setting('app.seed_org_admin_password'), extensions.gen_salt('bf')),
     clock_timestamp(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{"full_name":"Alexander Wright"}'::jsonb,
@@ -308,7 +327,7 @@ ON CONFLICT (id) DO UPDATE SET
     raw_user_meta_data = EXCLUDED.raw_user_meta_data,
     updated_at = clock_timestamp();
 
--- 4.4 Sample Org Admin (Secondary: admin@apexhealth.com / ApexAdmin2026!)
+-- 4.4 Sample Org Admin (Secondary: admin@apexhealth.com)
 INSERT INTO auth.users (
     id, instance_id, aud, role, email, encrypted_password, email_confirmed_at,
     raw_app_meta_data, raw_user_meta_data, created_at, updated_at,
@@ -321,7 +340,7 @@ VALUES (
     'authenticated',
     'authenticated',
     'admin@apexhealth.com',
-    extensions.crypt('ApexAdmin2026!', extensions.gen_salt('bf')),
+    extensions.crypt(current_setting('app.seed_org_admin_password'), extensions.gen_salt('bf')),
     clock_timestamp(),
     '{"provider":"email","providers":["email"]}'::jsonb,
     '{"full_name":"Dr. Aris Thorne"}'::jsonb,

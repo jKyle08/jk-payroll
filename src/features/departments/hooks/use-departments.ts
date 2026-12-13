@@ -3,19 +3,32 @@
 // File: src/features/departments/hooks/use-departments.ts
 // ==============================================================================
 
-import { useState, useCallback, useEffect } from 'react';
-import { DepartmentItem, DepartmentNode, DepartmentFilterState } from '../types.js';
+import { useState, useCallback, useEffect, useMemo } from 'react';
+import {
+  DepartmentItem,
+  DepartmentNode,
+  DepartmentFilterState,
+  DepartmentOrganizationOption,
+  CreateDepartmentInput,
+  UpdateDepartmentInput,
+} from '../types.js';
 import {
   fetchDepartments,
-  fetchDepartmentTree,
+  fetchAllDepartments,
+  fetchDepartmentOrganizations,
+  buildDepartmentTreeFromItems,
   createDepartment as apiCreateDepartment,
   updateDepartment as apiUpdateDepartment,
-  deleteDepartment as apiDeleteDepartment,
+  deactivateDepartment as apiDeactivateDepartment,
+  reactivateDepartment as apiReactivateDepartment,
 } from '../services/department.client.js';
 
 export function useDepartments(initialFilters?: DepartmentFilterState) {
   const [departments, setDepartments] = useState<DepartmentItem[]>([]);
-  const [departmentTree, setDepartmentTree] = useState<DepartmentNode[]>([]);
+  const [allDepartments, setAllDepartments] = useState<DepartmentItem[]>([]);
+  const [filteredAllDepartments, setFilteredAllDepartments] = useState<DepartmentItem[]>([]);
+  const [organizations, setOrganizations] = useState<DepartmentOrganizationOption[]>([]);
+  const [isLoadingOrganizations, setIsLoadingOrganizations] = useState<boolean>(false);
   const [selectedDepartmentId, setSelectedDepartmentId] = useState<string | null>(null);
   const [filters, setFiltersState] = useState<DepartmentFilterState>(initialFilters || {});
   const [page, setPage] = useState<number>(1);
@@ -34,29 +47,64 @@ export function useDepartments(initialFilters?: DepartmentFilterState) {
     setFiltersState(nextFilters);
   }, []);
 
+  const loadOrganizations = useCallback(async () => {
+    setIsLoadingOrganizations(true);
+    try {
+      const orgs = await fetchDepartmentOrganizations();
+      setOrganizations(orgs);
+    } catch {
+      // Organizations list falls back to empty array; never inject fake/hardcoded orgs
+      setOrganizations([]);
+    } finally {
+      setIsLoadingOrganizations(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    loadOrganizations();
+  }, [loadOrganizations]);
+
   const loadData = useCallback(async () => {
     setIsLoading(true);
     setError(null);
     const startTime = Date.now();
     try {
-      const res = await fetchDepartments({
-        ...filters,
-        page,
-        limit: pageSize,
-      });
-      const tree = await fetchDepartmentTree(filters.organizationId !== 'All' ? filters.organizationId : undefined);
+      const hasActiveFilters = Boolean(
+        (filters.search && filters.search.trim()) ||
+          (filters.organizationId && filters.organizationId !== 'All') ||
+          (filters.status && filters.status !== 'All') ||
+          (filters.depth !== undefined && filters.depth !== 'All')
+      );
+
+      const [pagedRes, filteredAllRes, unfilteredAllRes] = await Promise.all([
+        fetchDepartments({
+          ...filters,
+          page,
+          limit: pageSize,
+        }),
+        fetchAllDepartments({
+          search: filters.search,
+          organizationId: filters.organizationId,
+          status: filters.status,
+          depth: filters.depth,
+        }),
+        hasActiveFilters ? fetchAllDepartments() : Promise.resolve(null),
+      ]);
+
       const elapsed = Date.now() - startTime;
-      if (elapsed < 300) {
-        await new Promise((r) => setTimeout(r, 300 - elapsed));
+      if (elapsed < 200) {
+        await new Promise((r) => setTimeout(r, 200 - elapsed));
       }
-      setDepartments(res.items);
+
+      setDepartments(pagedRes.items);
+      setFilteredAllDepartments(filteredAllRes.items);
+      setAllDepartments(unfilteredAllRes ? unfilteredAllRes.items : filteredAllRes.items);
       setMeta({
-        total: res.total,
-        activeCount: res.activeCount,
-        rootCount: res.rootCount,
-        subCount: res.subCount,
+        total: pagedRes.total,
+        activeCount: pagedRes.activeCount,
+        rootCount: pagedRes.rootCount,
+        subCount: pagedRes.subCount,
       });
-      setDepartmentTree(tree);
     } catch (err: any) {
       setError(err.message || 'Failed to load departments');
     } finally {
@@ -68,13 +116,32 @@ export function useDepartments(initialFilters?: DepartmentFilterState) {
     loadData();
   }, [loadData]);
 
+  const departmentTree: DepartmentNode[] = useMemo(
+    () => buildDepartmentTreeFromItems(filteredAllDepartments),
+    [filteredAllDepartments]
+  );
+
+  const selectedDepartment: DepartmentItem | null = useMemo(() => {
+    if (!selectedDepartmentId) return null;
+    return (
+      allDepartments.find((d) => d.id === selectedDepartmentId) ||
+      filteredAllDepartments.find((d) => d.id === selectedDepartmentId) ||
+      departments.find((d) => d.id === selectedDepartmentId) ||
+      null
+    );
+  }, [selectedDepartmentId, allDepartments, filteredAllDepartments, departments]);
+
   const selectDepartment = useCallback((id: string | null) => {
     setSelectedDepartmentId(id);
   }, []);
 
   return {
     departments,
+    allDepartments,
+    filteredAllDepartments,
     departmentTree,
+    organizations,
+    isLoadingOrganizations,
     meta,
     page,
     setPage,
@@ -84,6 +151,7 @@ export function useDepartments(initialFilters?: DepartmentFilterState) {
       setPage(1);
     },
     selectedDepartmentId,
+    selectedDepartment,
     selectDepartment,
     filters,
     setFilters,
@@ -97,7 +165,7 @@ export function useDepartmentMutations() {
   const [isMutating, setIsMutating] = useState(false);
   const [mutationError, setMutationError] = useState<string | null>(null);
 
-  const create = async (data: any) => {
+  const create = async (data: CreateDepartmentInput) => {
     setIsMutating(true);
     setMutationError(null);
     try {
@@ -110,7 +178,7 @@ export function useDepartmentMutations() {
     }
   };
 
-  const update = async (id: string, data: any) => {
+  const update = async (id: string, data: UpdateDepartmentInput) => {
     setIsMutating(true);
     setMutationError(null);
     try {
@@ -123,11 +191,24 @@ export function useDepartmentMutations() {
     }
   };
 
-  const remove = async (id: string) => {
+  const deactivate = async (id: string, reason?: string) => {
     setIsMutating(true);
     setMutationError(null);
     try {
-      return await apiDeleteDepartment(id);
+      return await apiDeactivateDepartment(id, reason);
+    } catch (err: any) {
+      setMutationError(err.message);
+      throw err;
+    } finally {
+      setIsMutating(false);
+    }
+  };
+
+  const reactivate = async (id: string) => {
+    setIsMutating(true);
+    setMutationError(null);
+    try {
+      return await apiReactivateDepartment(id);
     } catch (err: any) {
       setMutationError(err.message);
       throw err;
@@ -139,7 +220,8 @@ export function useDepartmentMutations() {
   return {
     create,
     update,
-    remove,
+    deactivate,
+    reactivate,
     isMutating,
     mutationError,
   };

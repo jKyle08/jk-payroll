@@ -34,7 +34,7 @@ export const OrganizationTable: React.FC<OrganizationTableProps> = ({
       <EmptyState
         title="No organizations found"
         description="No organizations match your current search and filter criteria, or none have been provisioned yet."
-        actionLabel={onAddNew ? "Provision First Organization" : undefined}
+        actionLabel={onAddNew ? "New Organization" : undefined}
         onAction={onAddNew}
         actionIcon={<Plus className="w-3.5 h-3.5" />}
       />

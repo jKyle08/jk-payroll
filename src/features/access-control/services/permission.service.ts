@@ -20,20 +20,25 @@ export class PermissionService {
   }
 
   /**
-   * Retrieves all modules available to a user based on their department hierarchy
-   * (Directly assigned + inherited from parent/ancestor departments).
+   * Retrieves all modules available to a user based on their authoritative membership
+   * department hierarchy (Directly assigned + inherited from parent/ancestor departments).
+   * P1-05 / OM-HIGH-07: Uses organization_members.department_id exclusively (never profiles.department_id).
    */
   public getEligibleModulesForUser(tenantId: string, userId: string): Module[] {
-    const profile = db.getProfileById(userId);
-    if (!profile || profile.tenantId !== tenantId) {
+    const member = db.getOrganizationMember(tenantId, userId);
+    if (!member || member.isActive === false) {
       throw new Error(`User ${userId} not found in tenant ${tenantId}`);
     }
 
-    if (!profile.departmentId) {
+    if (!member.departmentId) {
       return [];
     }
 
-    return db.getDepartmentEffectiveModules(tenantId, profile.departmentId);
+    if (!db.isDepartmentLineageActive(tenantId, member.departmentId)) {
+      return [];
+    }
+
+    return db.getDepartmentEffectiveModules(tenantId, member.departmentId);
   }
 
   /**
@@ -87,7 +92,8 @@ export class PermissionService {
         set.has(`${modulePrefix}.Add`) ||
         set.has(`${modulePrefix}.Edit`) ||
         set.has(`${modulePrefix}.Delete`) ||
-        set.has(`${modulePrefix}.Approval.Create`)
+        set.has(`${modulePrefix}.Approval.Create`) ||
+        set.has(`${modulePrefix}.Approve`)
       );
     }
 

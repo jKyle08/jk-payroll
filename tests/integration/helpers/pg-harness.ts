@@ -50,6 +50,14 @@ export async function createMigratedDb(upToInclusive?: string): Promise<PGlite> 
   const db = new PGlite();
   await db.exec(SUPABASE_BASELINE_SQL);
 
+  // Mirror Supabase defaults BEFORE running migrations so explicit migration REVOKEs are preserved.
+  await db.exec(`
+    ALTER ROLE service_role BYPASSRLS;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON TABLES TO service_role;
+    ALTER DEFAULT PRIVILEGES IN SCHEMA public GRANT ALL ON SEQUENCES TO service_role;
+    GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
+  `);
+
   const dir = path.resolve('supabase/migrations');
   const files = fs.readdirSync(dir).filter((f) => f.endsWith('.sql')).sort();
   for (const file of files) {
@@ -59,12 +67,6 @@ export async function createMigratedDb(upToInclusive?: string): Promise<PGlite> 
     await db.exec(sql);
     if (upToInclusive && file === upToInclusive) break;
   }
-  // Mirror Supabase defaults for service_role (BYPASSRLS + full table/function rights).
-  await db.exec(`
-    ALTER ROLE service_role BYPASSRLS;
-    GRANT ALL ON ALL TABLES IN SCHEMA public TO service_role;
-    GRANT USAGE ON SCHEMA auth TO anon, authenticated, service_role;
-  `);
   return db;
 }
 
