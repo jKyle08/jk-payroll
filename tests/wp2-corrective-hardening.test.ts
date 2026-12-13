@@ -445,9 +445,9 @@ describe('WP2 Corrective Hardening & PO-DEC-08 Option A Safeguards', () => {
         .set('X-Organization-Id', ORG_B)
         .send({ targetUserId: U_MEMBER_A });
       expect(crossOrgHeaderRes.status).toBe(403);
-      expect(['ORGANIZATION_OWNER_REQUIRED', 'ORGANIZATION_CONTEXT_CONFLICT']).toContain(
-        crossOrgHeaderRes.body.code
-      );
+      // Cross-org X-Organization-Id header conflicts with ORG_A-bound JWT and is rejected fail-closed
+      // before reaching requireOrganizationOwner (which is independently asserted at line 368 for Org B).
+      expect(crossOrgHeaderRes.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
 
       // Behavioral: client cannot inject actorId or p_actor_id or organizationId in request body
       const spoofedActorRes = await request(app)

@@ -410,11 +410,14 @@ for (const tc of profileEscalationCases) {
   record({
     category: 'WP-N4',
     name: 'User A rejected mutating sibling department TEST_DEPARTMENT_A2',
-    expected: 'Update blocked by RLS and persisted department name remains TEST_DEPARTMENT_A2',
+    expected: 'Update blocked by RLS (42501 or clean 0 rows affected, never schema error) and persisted department name remains TEST_DEPARTMENT_A2',
     actual: deptA2Err
       ? `${deptA2Err.message} | persisted=${verifyDeptA2.name}`
       : `updatedRows=${deptA2Upd?.length ?? 0} | persisted=${verifyDeptA2.name}`,
-    pass: (Boolean(deptA2Err) || (deptA2Upd?.length ?? 0) === 0) && verifyDeptA2.name === 'TEST_DEPARTMENT_A2',
+    pass:
+      !isSchemaError(deptA2Err) &&
+      (isPermissionDeniedError(deptA2Err) || (!deptA2Err && (deptA2Upd?.length ?? 0) === 0)) &&
+      verifyDeptA2.name === 'TEST_DEPARTMENT_A2',
     errorCode: deptA2Err?.code || null,
   });
 
@@ -452,12 +455,13 @@ for (const tc of profileEscalationCases) {
   record({
     category: 'WP-N3',
     name: 'User A rejected reassigning own organization_members.role_id to ORG_ADMIN',
-    expected: `Update blocked and persisted role_id remains ${ROLE_A_EMPLOYEE}`,
+    expected: `Update blocked by RLS (42501 or clean 0 rows affected, never schema error) and persisted role_id remains ${ROLE_A_EMPLOYEE}`,
     actual: memUpdErr
       ? `${memUpdErr.message} | persisted=${verifyMemA.role_id}`
       : `updatedRows=${memUpdData?.length ?? 0} | persisted=${verifyMemA.role_id}`,
     pass:
-      (Boolean(memUpdErr) || (memUpdData?.length ?? 0) === 0) &&
+      !isSchemaError(memUpdErr) &&
+      (isPermissionDeniedError(memUpdErr) || (!memUpdErr && (memUpdData?.length ?? 0) === 0)) &&
       verifyMemA.role_id === ROLE_A_EMPLOYEE,
     errorCode: memUpdErr?.code || null,
   });
@@ -478,12 +482,13 @@ for (const tc of profileEscalationCases) {
   record({
     category: 'WP-N3',
     name: 'User A rejected assigning ORG_ADMIN role to User B in Org B',
-    expected: `Update blocked and persisted User B role_id remains ${ROLE_B_EMPLOYEE}`,
+    expected: `Update blocked by RLS (42501 or clean 0 rows affected, never schema error) and persisted User B role_id remains ${ROLE_B_EMPLOYEE}`,
     actual: urCrossErr
       ? `${urCrossErr.message} | persisted=${verifyUrB.role_id}`
       : `updatedRows=${urCrossData?.length ?? 0} | persisted=${verifyUrB.role_id}`,
     pass:
-      (Boolean(urCrossErr) || (urCrossData?.length ?? 0) === 0) &&
+      !isSchemaError(urCrossErr) &&
+      (isPermissionDeniedError(urCrossErr) || (!urCrossErr && (urCrossData?.length ?? 0) === 0)) &&
       verifyUrB.role_id === ROLE_B_EMPLOYEE,
     errorCode: urCrossErr?.code || null,
   });

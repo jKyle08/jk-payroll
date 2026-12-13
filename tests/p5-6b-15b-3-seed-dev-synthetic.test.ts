@@ -268,6 +268,56 @@ describe('P5.6B.15B.3 (WP-M6): Synthetic Development Seed Hardening', () => {
     expect(mock.getWriteCount()).toBe(0);
   });
 
+  it('4b. aborts safely with zero writes on foreign-UUID organization natural-key (code/slug) collision', async () => {
+    const foreignCodeOrg = {
+      id: '99999999-0000-4000-8000-000000000001',
+      code: 'TEST_ORG_A',
+      slug: 'unrelated-customer-slug',
+      name: 'Foreign Customer Org (Code Collision)',
+      settings: { testFixture: FIXTURE_TAG },
+    };
+    const mockCode = createMockSupabase({ organizations: [{ ...foreignCodeOrg }] });
+
+    await expect(
+      seedSyntheticDevelopmentDataset({
+        client: mockCode.client,
+        envConfig: VALID_ENV_CONFIG,
+        rawEnv: VALID_RAW_ENV,
+        log: () => {},
+      })
+    ).rejects.toThrow(/Ownership Violation.*code\/slug collision.*99999999-0000-4000-8000-000000000001/i);
+    expect(mockCode.getWriteCount()).toBe(0);
+    expect(mockCode.state.organizations).toEqual([foreignCodeOrg]);
+    expect(mockCode.state.departments).toHaveLength(0);
+    expect(mockCode.state.roles).toHaveLength(0);
+    expect(mockCode.state.profiles).toHaveLength(0);
+    expect(mockCode.state.authUsers).toHaveLength(0);
+
+    const foreignSlugOrg = {
+      id: '99999999-0000-4000-8000-000000000002',
+      code: 'UNRELATED_CODE',
+      slug: 'test-org-b',
+      name: 'Foreign Customer Org (Slug Collision)',
+      settings: {},
+    };
+    const mockSlug = createMockSupabase({ organizations: [{ ...foreignSlugOrg }] });
+
+    await expect(
+      seedSyntheticDevelopmentDataset({
+        client: mockSlug.client,
+        envConfig: VALID_ENV_CONFIG,
+        rawEnv: VALID_RAW_ENV,
+        log: () => {},
+      })
+    ).rejects.toThrow(/Ownership Violation.*code\/slug collision.*99999999-0000-4000-8000-000000000002/i);
+    expect(mockSlug.getWriteCount()).toBe(0);
+    expect(mockSlug.state.organizations).toEqual([foreignSlugOrg]);
+    expect(mockSlug.state.departments).toHaveLength(0);
+    expect(mockSlug.state.roles).toHaveLength(0);
+    expect(mockSlug.state.profiles).toHaveLength(0);
+    expect(mockSlug.state.authUsers).toHaveLength(0);
+  });
+
   it('5. aborts safely with zero writes on unexpected department ownership', async () => {
     const mock = createMockSupabase({
       departments: [

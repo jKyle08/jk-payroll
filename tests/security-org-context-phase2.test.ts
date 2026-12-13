@@ -251,8 +251,8 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .set('x-organization-id', tenantB.id);
 
       expect(res.status).toBe(403);
-      expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED', 'ORGANIZATION_CONTEXT_CONFLICT']).toContain(res.body.code);
-      expect(res.body.error).toMatch(/access denied|not an active member|mismatch|conflict/i);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
+      expect(res.body.error).toMatch(/mismatch|conflict/i);
     });
 
     it('3. Changing x-organization-id to another tenant returns 403', async () => {
@@ -262,7 +262,7 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .set('x-organization-id', tenantA.id);
 
       expect(res.status).toBe(403);
-      expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED', 'ORGANIZATION_CONTEXT_CONFLICT']).toContain(res.body.code);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
 
     it('4. Inactive membership returns 403 TENANT_ACCESS_DENIED', async () => {
@@ -274,14 +274,14 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
       expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED']).toContain(res.body.code);
     });
 
-    it('5. Missing membership returns 403 TENANT_ACCESS_DENIED', async () => {
+    it('5. Missing membership returns 403 ORGANIZATION_CONTEXT_CONFLICT', async () => {
       const res = await request(app)
         .get('/api/departments')
         .set('Authorization', `Bearer ${userAToken}`)
         .set('x-organization-id', tenantB.id);
 
       expect(res.status).toBe(403);
-      expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED', 'ORGANIZATION_CONTEXT_CONFLICT']).toContain(res.body.code);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
 
     it('6. Unknown or non-existent organization ID returns 403 ORGANIZATION_CONTEXT_CONFLICT (anti-enumeration)', async () => {
@@ -291,7 +291,7 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .set('x-organization-id', '99999999-9999-9999-9999-999999999999');
 
       expect(res.status).toBe(403);
-      expect(['ORGANIZATION_CONTEXT_CONFLICT', 'ORGANIZATION_ACCESS_DENIED']).toContain(res.body.code);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
 
     it('7. Missing organization context is rejected on tenant routes', async () => {
@@ -314,8 +314,8 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .get('/api/departments')
         .set('Authorization', `Bearer ${orphanToken}`);
 
-      expect([400, 403]).toContain(res.status);
-      expect(['ORGANIZATION_CONTEXT_REQUIRED', 'ORGANIZATION_ACCESS_DENIED']).toContain(res.body.code);
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('ORGANIZATION_ACCESS_DENIED');
     });
 
     it('8. Organization ID supplied in request body cannot override validated context', async () => {
@@ -513,7 +513,7 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .set('Authorization', `Bearer ${token}`);
 
       expect(res.status).toBe(403);
-      expect(['INACTIVE_OR_EXPIRED_ORGANIZATION', 'ORGANIZATION_CONTEXT_CONFLICT']).toContain(res.body.code);
+      expect(res.body.code).toBe('INACTIVE_OR_EXPIRED_ORGANIZATION');
       expect(res.body.error).toMatch(/expired/i);
     });
 
@@ -526,7 +526,7 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .set('Authorization', `Bearer ${userAToken}`);
 
       expect(res.status).toBe(403);
-      expect(['INACTIVE_OR_EXPIRED_ORGANIZATION', 'ORGANIZATION_CONTEXT_CONFLICT']).toContain(res.body.code);
+      expect(res.body.code).toBe('INACTIVE_OR_EXPIRED_ORGANIZATION');
     });
 
     it('20. Active membership does not allow access to an inactive organization', async () => {
@@ -628,7 +628,7 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         });
 
       expect(res.status).toBe(403);
-      expect(['INACTIVE_OR_EXPIRED_ORGANIZATION', 'ORGANIZATION_CONTEXT_CONFLICT']).toContain(res.body.code);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
   });
 });
