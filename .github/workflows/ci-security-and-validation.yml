@@ -265,14 +265,30 @@ jobs:
 
       - name: Start isolated disposable PostgreSQL 17 cluster (localhost only, zero hosted credentials)
         run: |
+          set -euo pipefail
           PGPASSWORD_LOCAL="$(openssl rand -hex 16)"
           echo "::add-mask::${PGPASSWORD_LOCAL}"
+          PWFILE="$(sudo mktemp /tmp/paypulse-pg17-pw.XXXXXXXXXX)"
+          cleanup_pwfile() {
+            if [ -n "${PWFILE:-}" ] && sudo test -e "${PWFILE}"; then
+              sudo rm -f "${PWFILE}"
+            fi
+          }
+          trap cleanup_pwfile EXIT INT TERM
+          sudo chown postgres:postgres "${PWFILE}"
+          sudo chmod 0600 "${PWFILE}"
+          printf '%s' "${PGPASSWORD_LOCAL}" | sudo -u postgres tee "${PWFILE}" >/dev/null
+          sudo pg_createcluster 17 paypulse_ci --port=54329 --start -- -A scram-sha-256 --pwfile="${PWFILE}"
+          cleanup_pwfile
+          if sudo test -e "${PWFILE}"; then
+            echo "ERROR: temporary password file was not removed" >&2
+            exit 1
+          fi
           echo "PGPASSWORD=${PGPASSWORD_LOCAL}" >> "$GITHUB_ENV"
           echo "PGHOST=127.0.0.1" >> "$GITHUB_ENV"
           echo "PGPORT=54329" >> "$GITHUB_ENV"
           echo "PGDATABASE=paypulse_ci_validation" >> "$GITHUB_ENV"
           echo "PGUSER=postgres" >> "$GITHUB_ENV"
-          sudo pg_createcluster 17 paypulse_ci --port=54329 --start -- -A scram-sha-256 --pwfile=<(printf '%s' "${PGPASSWORD_LOCAL}")
           pg_isready -h 127.0.0.1 -p 54329 -U postgres
 
       - name: Replay all migrations & run plpgsql_check across all PL/pgSQL functions
