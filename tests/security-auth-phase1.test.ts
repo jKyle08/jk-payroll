@@ -162,16 +162,17 @@ describe('Phase 1 — Authentication & Privileged Account Security Remediation S
     });
 
     it('Production rejects local JWT authentication at runtime', async () => {
+      // Generate local token BEFORE switching to production (P3.2-A prohibits generateTestToken in production)
+      const localToken = generateTestToken({
+        userId: superAdminUser.id,
+        tenantId: rootOrgId,
+      });
+
       // Temporarily set NODE_ENV to production
       const originalNodeEnv = ENV.NODE_ENV;
       (ENV as any).NODE_ENV = 'production';
 
       try {
-        const localToken = generateTestToken({
-          userId: superAdminUser.id,
-          tenantId: rootOrgId,
-        });
-
         const res = await request(app)
           .get('/api/auth/me')
           .set('Authorization', `Bearer ${localToken}`);
@@ -506,6 +507,7 @@ describe('Phase 1 — Authentication & Privileged Account Security Remediation S
           sub: regularUserA.id,
           email: 'alice@alpha.com',
           tenant_id: tenantA.id,
+          auth_version: 1,
           isSuperAdmin: true,
           role: 'SuperAdmin',
         },

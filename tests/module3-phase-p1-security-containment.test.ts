@@ -554,9 +554,9 @@ describe('Module 3 Phase P1 — Organization Members Security Containment', () =
       db.updateOrganizationMember(orgAId, memberAId, { isActive: false });
       expect(db.getProfileById(memberAId)!.isActive).toBe(true);
 
-      // Cannot select Org A
+      // Cannot select Org A (anti-enumeration generic denial on switchOrganization)
       await expect(authService.resolveUserSession(memberAId, undefined, orgAId)).rejects.toThrow(/inactive/i);
-      await expect(authService.switchOrganization(memberAId, orgAId)).rejects.toThrow(/inactive/i);
+      await expect(authService.switchOrganization(memberAId, orgAId)).rejects.toThrow(/access denied/i);
 
       // Org B remains usable!
       const sessionB = await authService.resolveUserSession(memberAId);

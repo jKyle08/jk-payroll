@@ -10,6 +10,7 @@ import request from 'supertest';
 import { createApp } from '../src/server/app.js';
 import { db } from '../src/server/db/repository.js';
 import { generateTestToken } from '../src/server/middleware/auth.middleware.js';
+import { CSRF_COOKIE_NAME, generateCsrfToken } from '../src/server/middleware/csrf.middleware.js';
 import * as supabaseModule from '../src/server/db/supabase.js';
 import {
   parseExpirationTimestamp,
@@ -250,8 +251,8 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .set('x-organization-id', tenantB.id);
 
       expect(res.status).toBe(403);
-      expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED']).toContain(res.body.code);
-      expect(res.body.error).toMatch(/access denied|not an active member/i);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
+      expect(res.body.error).toMatch(/mismatch|conflict/i);
     });
 
     it('3. Changing x-organization-id to another tenant returns 403', async () => {
@@ -261,7 +262,7 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .set('x-organization-id', tenantA.id);
 
       expect(res.status).toBe(403);
-      expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED']).toContain(res.body.code);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
 
     it('4. Inactive membership returns 403 TENANT_ACCESS_DENIED', async () => {
@@ -273,24 +274,24 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
       expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED']).toContain(res.body.code);
     });
 
-    it('5. Missing membership returns 403 TENANT_ACCESS_DENIED', async () => {
+    it('5. Missing membership returns 403 ORGANIZATION_CONTEXT_CONFLICT', async () => {
       const res = await request(app)
         .get('/api/departments')
         .set('Authorization', `Bearer ${userAToken}`)
         .set('x-organization-id', tenantB.id);
 
       expect(res.status).toBe(403);
-      expect(['ORGANIZATION_ACCESS_DENIED', 'TENANT_ACCESS_DENIED']).toContain(res.body.code);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
 
-    it('6. Unknown or non-existent organization ID returns 404 ORGANIZATION_NOT_FOUND', async () => {
+    it('6. Unknown or non-existent organization ID returns 403 ORGANIZATION_CONTEXT_CONFLICT (anti-enumeration)', async () => {
       const res = await request(app)
         .get('/api/departments')
         .set('Authorization', `Bearer ${userAToken}`)
         .set('x-organization-id', '99999999-9999-9999-9999-999999999999');
 
-      expect(res.status).toBe(404);
-      expect(res.body.code).toBe('ORGANIZATION_NOT_FOUND');
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
 
     it('7. Missing organization context is rejected on tenant routes', async () => {
@@ -313,8 +314,8 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         .get('/api/departments')
         .set('Authorization', `Bearer ${orphanToken}`);
 
-      expect(res.status).toBe(400);
-      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_REQUIRED');
+      expect(res.status).toBe(403);
+      expect(res.body.code).toBe('ORGANIZATION_ACCESS_DENIED');
     });
 
     it('8. Organization ID supplied in request body cannot override validated context', async () => {
@@ -369,9 +370,13 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
     });
 
     it('11. Organization switching succeeds for an authorized active member via POST /api/auth/switch-organization', async () => {
+      const csrf = generateCsrfToken();
       const res = await request(app)
         .post('/api/auth/switch-organization')
         .set('Authorization', `Bearer ${dualUserToken}`)
+        .set('Cookie', `${CSRF_COOKIE_NAME}=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .set('Origin', 'http://localhost:5173')
         .send({ organizationId: tenantB.id });
 
       expect(res.status).toBe(200);
@@ -390,10 +395,14 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
     });
 
     it('12. Organization switching fails for an unauthorized organization', async () => {
+      const csrf = generateCsrfToken();
       // User A is NOT a member of Tenant B
       const res = await request(app)
         .post('/api/auth/switch-organization')
         .set('Authorization', `Bearer ${userAToken}`)
+        .set('Cookie', `${CSRF_COOKIE_NAME}=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .set('Origin', 'http://localhost:5173')
         .send({ organizationId: tenantB.id });
 
       expect(res.status).toBe(403);
@@ -401,9 +410,13 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
     });
 
     it('13. Organization switching fails for inactive membership', async () => {
+      const csrf = generateCsrfToken();
       const res = await request(app)
         .post('/api/auth/switch-organization')
         .set('Authorization', `Bearer ${inactiveMemberUserToken}`)
+        .set('Cookie', `${CSRF_COOKIE_NAME}=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .set('Origin', 'http://localhost:5173')
         .send({ organizationId: tenantA.id });
 
       expect(res.status).toBe(403);
@@ -411,9 +424,13 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
     });
 
     it('14. Organization switching does not grant additional permissions', async () => {
+      const csrf = generateCsrfToken();
       const res = await request(app)
         .post('/api/auth/switch-organization')
         .set('Authorization', `Bearer ${dualUserToken}`)
+        .set('Cookie', `${CSRF_COOKIE_NAME}=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .set('Origin', 'http://localhost:5173')
         .send({ organizationId: tenantB.id });
 
       expect(res.status).toBe(200);
@@ -611,7 +628,7 @@ describe('Phase 2 — Organization Context & Membership Enforcement Suite', () =
         });
 
       expect(res.status).toBe(403);
-      expect(res.body.code).toBe('INACTIVE_OR_EXPIRED_ORGANIZATION');
+      expect(res.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
     });
   });
 });

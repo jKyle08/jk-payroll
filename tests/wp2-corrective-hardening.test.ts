@@ -17,6 +17,7 @@ import request from 'supertest';
 import { createApp } from '../src/server/app.js';
 import { db } from '../src/server/db/repository.js';
 import { generateTestToken } from '../src/server/middleware/auth.middleware.js';
+import { CSRF_COOKIE_NAME, generateCsrfToken } from '../src/server/middleware/csrf.middleware.js';
 import { validateUserOrganizationMembership } from '../src/features/organizations/organization-context.service.js';
 import * as supabaseModule from '../src/server/db/supabase.js';
 import { canPromoteMemberToOrgAdmin } from '../src/features/roles/components/UserRoleTableRow.js';
@@ -179,6 +180,7 @@ describe('WP2 Corrective Hardening & PO-DEC-08 Option A Safeguards', () => {
           department_id: DEPT_A,
           is_owner: true,
           is_active: true,
+          auth_version: 1,
           created_at: new Date().toISOString(),
           updated_at: new Date().toISOString(),
         };
@@ -327,10 +329,15 @@ describe('WP2 Corrective Hardening & PO-DEC-08 Option A Safeguards', () => {
     it('POST /api/auth/switch-organization refreshes isOrganizationOwner between owner (Org A) and non-owner (Org B) contexts', async () => {
       const ownerAToken = generateTestToken({ userId: U_OWNER_A, tenantId: ORG_A, departmentId: DEPT_A, isTenantAdmin: true });
 
+      const csrf = generateCsrfToken();
+
       // Switch to Org B where U_OWNER_A is NOT owner
       const toOrgB = await request(app)
         .post('/api/auth/switch-organization')
         .set('Authorization', `Bearer ${ownerAToken}`)
+        .set('Cookie', `${CSRF_COOKIE_NAME}=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .set('Origin', 'http://localhost:5173')
         .send({ organizationId: ORG_B });
 
       expect(toOrgB.status).toBe(200);
@@ -371,6 +378,9 @@ describe('WP2 Corrective Hardening & PO-DEC-08 Option A Safeguards', () => {
       const backToOrgA = await request(app)
         .post('/api/auth/switch-organization')
         .set('Authorization', `Bearer ${toOrgB.body.token}`)
+        .set('Cookie', `${CSRF_COOKIE_NAME}=${csrf}`)
+        .set('x-csrf-token', csrf)
+        .set('Origin', 'http://localhost:5173')
         .send({ organizationId: ORG_A });
 
       expect(backToOrgA.status).toBe(200);
@@ -435,7 +445,9 @@ describe('WP2 Corrective Hardening & PO-DEC-08 Option A Safeguards', () => {
         .set('X-Organization-Id', ORG_B)
         .send({ targetUserId: U_MEMBER_A });
       expect(crossOrgHeaderRes.status).toBe(403);
-      expect(crossOrgHeaderRes.body.code).toBe('ORGANIZATION_OWNER_REQUIRED');
+      // Cross-org X-Organization-Id header conflicts with ORG_A-bound JWT and is rejected fail-closed
+      // before reaching requireOrganizationOwner (which is independently asserted at line 368 for Org B).
+      expect(crossOrgHeaderRes.body.code).toBe('ORGANIZATION_CONTEXT_CONFLICT');
 
       // Behavioral: client cannot inject actorId or p_actor_id or organizationId in request body
       const spoofedActorRes = await request(app)

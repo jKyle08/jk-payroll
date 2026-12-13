@@ -81,7 +81,7 @@ describe('P5.6B.7C (WP-C) — plpgsql_check diagnostic policy & CI workflow cont
 
   it('verifies .github/workflows/ci-security-and-validation.yml includes hardened postgres17-replay-and-plpgsql-check job', () => {
     const wfPath = path.resolve(process.cwd(), '.github/workflows/ci-security-and-validation.yml');
-    const yml = fs.readFileSync(wfPath, 'utf8');
+    const yml = fs.readFileSync(wfPath, 'utf8').replace(/\r\n/g, '\n');
 
     // Preserve all 4 existing jobs + new 5th job
     expect(yml).toContain('build-and-typecheck:');
