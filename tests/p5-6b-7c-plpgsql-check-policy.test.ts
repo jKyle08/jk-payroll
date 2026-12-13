@@ -2,8 +2,10 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  buildMarkdownReport,
   classifyPlpgsqlCheckDiagnostic,
   evaluateValidationGate,
+  sortDiagnosticsForReport,
 } from '../scripts/ci/pg17-replay-and-plpgsql-check.mjs';
 
 describe('P5.6B.7C (WP-C) — plpgsql_check diagnostic policy & CI workflow contract', () => {
@@ -103,5 +105,83 @@ describe('P5.6B.7C (WP-C) — plpgsql_check diagnostic policy & CI workflow cont
     for (const line of usesLines) {
       expect(line).toMatch(/@[0-9a-f]{40}\b/);
     }
+  });
+
+  it('sorts blocking diagnostics ahead of non-blocking rows and renders all blocking findings without truncation', () => {
+    const noiseRows = Array.from({ length: 60 }, (_, idx) => ({
+      schema: 'private',
+      name: 'aaa_noisy_fn',
+      relname: null,
+      lineno: idx + 1,
+      level: 'security extra',
+      sqlstate: '00000',
+      message: 'operator identifier is not qualified',
+      category: 'INFORMATIONAL_EXTRA',
+      blocking: false,
+    }));
+    const blockingRows = [
+      {
+        schema: 'public',
+        name: 'zzz_critical_fn',
+        relname: 'public.roles',
+        lineno: 167,
+        level: 'error',
+        sqlstate: '42703',
+        message: 'record "new" has no field "role_id"',
+        category: 'CRITICAL_ERROR',
+        blocking: true,
+      },
+      {
+        schema: 'public',
+        name: 'mmm_security_fn',
+        relname: null,
+        lineno: 42,
+        level: 'warning',
+        sqlstate: '42501',
+        message: 'possible SQL injection',
+        category: 'SECURITY_WARNING',
+        blocking: true,
+      },
+    ];
+
+    const sorted = sortDiagnosticsForReport([...noiseRows, ...blockingRows]);
+    expect(sorted[0].category).toBe('CRITICAL_ERROR');
+    expect(sorted[1].category).toBe('SECURITY_WARNING');
+    expect(sorted[2].blocking).toBe(false);
+
+    const md = buildMarkdownReport({
+      timestamp: '2026-12-13T00:00:00Z',
+      serverVersion: 'PostgreSQL 17.12',
+      database: 'paypulse_ci_validation',
+      host: '127.0.0.1',
+      port: '54329',
+      migrationReplay: { appliedCount: 53, totalCount: 53 },
+      extensionStatus: { plpgsqlCheckInstalled: true, plpgsqlCheckVersion: '2.12' },
+      schemaAudit: {
+        rlsEnabledPublicTables: 30,
+        publicTables: 30,
+        privateTables: 4,
+        totalPolicies: 83,
+        totalTriggers: 33,
+        securityDefinerWithPgTempCount: 0,
+      },
+      plpgsqlCheck: {
+        discoveredFunctionsTotal: 55,
+        nonTriggerFunctionsCount: 31,
+        triggerFunctionsCount: 24,
+        triggerAttachmentsChecked: 33,
+        counts: { criticalErrors: 1, securityWarnings: 1, informationalWarnings: 0, informationalExtra: 60 },
+        diagnostics: [...noiseRows, ...blockingRows],
+      },
+      gate: { passed: false, blockingReasons: ['1 critical plpgsql_check error(s) detected'] },
+    });
+
+    const blockingIdx = md.indexOf('## Blocking Diagnostics (2)');
+    const nonBlockingIdx = md.indexOf('## Non-Blocking Diagnostics Summary (60 total');
+    expect(blockingIdx).toBeGreaterThan(-1);
+    expect(nonBlockingIdx).toBeGreaterThan(blockingIdx);
+    expect(md).toContain('`public.zzz_critical_fn`');
+    expect(md).toContain('`public.mmm_security_fn`');
+    expect(md).toContain('Showing 50 of 60; full 62-row inventory preserved in JSON artifact');
   });
 });

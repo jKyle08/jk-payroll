@@ -85,7 +85,35 @@ function parseArgs(argv) {
   return opts;
 }
 
-function buildMarkdownReport(report) {
+const CATEGORY_RANK = {
+  CRITICAL_ERROR: 0,
+  SECURITY_WARNING: 1,
+  INFORMATIONAL_WARNING: 2,
+  INFORMATIONAL_EXTRA: 3,
+};
+
+export function sortDiagnosticsForReport(diagnostics) {
+  return [...(diagnostics || [])].sort((a, b) => {
+    const blockDiff = (b.blocking ? 1 : 0) - (a.blocking ? 1 : 0);
+    if (blockDiff !== 0) return blockDiff;
+    const rankDiff = (CATEGORY_RANK[a.category] ?? 9) - (CATEGORY_RANK[b.category] ?? 9);
+    if (rankDiff !== 0) return rankDiff;
+    const schemaDiff = String(a.schema || '').localeCompare(String(b.schema || ''));
+    if (schemaDiff !== 0) return schemaDiff;
+    const nameDiff = String(a.name || '').localeCompare(String(b.name || ''));
+    if (nameDiff !== 0) return nameDiff;
+    const relDiff = String(a.relname || '').localeCompare(String(b.relname || ''));
+    if (relDiff !== 0) return relDiff;
+    return (a.lineno ?? Number.MAX_SAFE_INTEGER) - (b.lineno ?? Number.MAX_SAFE_INTEGER);
+  });
+}
+
+export function buildMarkdownReport(report) {
+  const sortedDiags = sortDiagnosticsForReport(report.plpgsqlCheck.diagnostics);
+  const blockingDiags = sortedDiags.filter((d) => d.blocking);
+  const nonBlockingDiags = sortedDiags.filter((d) => !d.blocking);
+  const totalDiags = sortedDiags.length;
+
   const lines = [
     '# PayPulse — PostgreSQL 17 Replay & `plpgsql_check` Validation Report',
     '',
@@ -95,6 +123,7 @@ function buildMarkdownReport(report) {
     `- **Migrations Applied:** \`${report.migrationReplay.appliedCount} / ${report.migrationReplay.totalCount}\``,
     `- **\`plpgsql_check\` Installed:** \`${report.extensionStatus.plpgsqlCheckInstalled}\` (version: \`${report.extensionStatus.plpgsqlCheckVersion || 'N/A'}\`)`,
     `- **Functions Discovered:** \`${report.plpgsqlCheck.discoveredFunctionsTotal}\` (\`${report.plpgsqlCheck.nonTriggerFunctionsCount}\` non-trigger, \`${report.plpgsqlCheck.triggerFunctionsCount}\` trigger across \`${report.plpgsqlCheck.triggerAttachmentsChecked}\` trigger attachments)`,
+    `- **Blocking Diagnostics / Total Diagnostics:** **\`${blockingDiags.length}\` blocking / \`${totalDiags}\` total**`,
     `- **Overall Gate Status:** **\`${report.gate.passed ? 'PASS' : 'FAIL'}\`**`,
     '',
     '## Schema & Security Invariants',
@@ -114,6 +143,7 @@ function buildMarkdownReport(report) {
     `| Security Warnings | **BLOCKING** | ${report.plpgsqlCheck.counts.securityWarnings} |`,
     `| Informational Warnings | Report Only | ${report.plpgsqlCheck.counts.informationalWarnings} |`,
     `| Informational Extra / Performance | Report Only | ${report.plpgsqlCheck.counts.informationalExtra} |`,
+    `| **Total Diagnostics** | **All** | **${totalDiags}** |`,
     '',
   ];
 
@@ -125,9 +155,47 @@ function buildMarkdownReport(report) {
     lines.push('');
   }
 
-  if (report.plpgsqlCheck.diagnostics.length > 0) {
-    lines.push('## Diagnostics Detail (Top 50)', '', '| Schema.Function | Relid | Level | Category | Line | Message |', '| :--- | :--- | :---: | :---: | :---: | :--- |');
-    for (const d of report.plpgsqlCheck.diagnostics.slice(0, 50)) {
+  lines.push(`## Blocking Diagnostics (${blockingDiags.length})`, '');
+  if (blockingDiags.length === 0) {
+    lines.push('_None — 0 blocking critical errors or security warnings detected._', '');
+  } else {
+    lines.push('| Schema.Function | Relid | Level | SQLSTATE | Category | Line | Message |', '| :--- | :--- | :---: | :---: | :---: | :---: | :--- |');
+    for (const d of blockingDiags) {
+      const msg = String(d.message || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
+      lines.push(`| \`${d.schema}.${d.name}\` | \`${d.relname || '-'}\` | \`${d.level}\` | \`${d.sqlstate || '-'}\` | \`${d.category}\` | ${d.lineno ?? '-'} | ${msg} |`);
+    }
+    lines.push('');
+  }
+
+  if (nonBlockingDiags.length > 0) {
+    const grouped = new Map();
+    for (const d of nonBlockingDiags) {
+      const key = `${d.level}|||${d.message}`;
+      grouped.set(key, (grouped.get(key) || 0) + 1);
+    }
+    const groupedRows = [...grouped.entries()].sort((a, b) => b[1] - a[1]);
+
+    lines.push(
+      `## Non-Blocking Diagnostics Summary (${nonBlockingDiags.length} total — informational notices & performance hints)`,
+      '',
+      '| Level | Message | Count |',
+      '| :---: | :--- | ---: |'
+    );
+    for (const [key, count] of groupedRows) {
+      const [lvl, msg] = key.split('|||');
+      lines.push(`| \`${lvl}\` | ${String(msg).replace(/\|/g, '\\|')} | ${count} |`);
+    }
+    lines.push('');
+
+    const previewLimit = 50;
+    const shown = nonBlockingDiags.slice(0, previewLimit);
+    lines.push(
+      `### Non-Blocking Diagnostics Detail (Showing ${shown.length} of ${nonBlockingDiags.length}; full ${totalDiags}-row inventory preserved in JSON artifact)`,
+      '',
+      '| Schema.Function | Relid | Level | Category | Line | Message |',
+      '| :--- | :--- | :---: | :---: | :---: | :--- |'
+    );
+    for (const d of shown) {
       const msg = String(d.message || '').replace(/\|/g, '\\|').replace(/\r?\n/g, ' ');
       lines.push(`| \`${d.schema}.${d.name}\` | \`${d.relname || '-'}\` | \`${d.level}\` | \`${d.category}\` | ${d.lineno ?? '-'} | ${msg} |`);
     }
